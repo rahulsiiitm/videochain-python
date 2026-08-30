@@ -56,6 +56,7 @@ class RAGEngine:
         ts = e.get('time') or e.get('current_time') or e.get('timestamp', 0)
         parts = [f"[{ts}s]"]
         if e.get("scene"): parts.append(f"Environment: {e['scene']}")
+        if e.get("scene_description"): parts.append(f"Scene: {e['scene_description']}")
         if e.get("action"): parts.append(f"Activity: {e['action']}")
         if e.get("objects"): parts.append(f"Visible: {e['objects']}")
         if e.get("ocr"): parts.append(f"Text on screen: {e['ocr']}")

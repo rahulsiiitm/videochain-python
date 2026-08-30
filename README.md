@@ -8,7 +8,7 @@
 
 ![Python](https://img.shields.io/badge/Python-3.11+-blue?style=flat-square) ![CUDA](https://img.shields.io/badge/CUDA-12.1+-green?style=flat-square) [![Downloads](https://static.pepy.tech/badge/vidchain)](https://pepy.tech/project/vidchain) [![PyPI version](https://badge.fury.io/py/vidchain.svg)](https://pypi.org/project/VidChain/) ![License](https://img.shields.io/badge/License-MIT-yellow?style=flat-square) [![GitHub stars](https://img.shields.io/github/stars/rahulsiiitm/videochain-python?style=flat-square)](https://github.com/rahulsiiitm/videochain-python/stargazers)
 
-![VidChain Banner](assets/image.png)
+![VidChain Banner](https://raw.githubusercontent.com/rahulsiiitm/videochain-python/main/assets/image.png)
 
 </div>
 
@@ -113,7 +113,7 @@ video_id = vc.ingest(video_source="interview_01.mp4")
 
 # Query
 response = vc.ask("What is the main topic of discussion?", video_id=video_id)
-print(response["text"])
+print(response)
 
 # Summarize
 summary = vc.summarize_video(video_id=video_id, mode="concise")
@@ -133,8 +133,7 @@ vidchain-serve
 ```
 
 - API available at `http://localhost:8000`
-- Dashboard opens at `http://localhost:3000`
-- Includes a 7-second warmup before accepting requests
+- Dashboard opens at `http://localhost:8000`
 
 ### `vidchain-analyze`
 
@@ -190,15 +189,16 @@ VidChain uses a LangChain-inspired composable pipeline. Each `Node` handles one 
 ```python
 from vidchain import VidChain
 from vidchain.pipeline import VideoChain
-from vidchain.nodes import AdaptiveKeyframeNode, LlavaNode, OcrNode, TrackerNode
+from vidchain.nodes import AdaptiveKeyframeNode, LlavaNode, OcrNode, TrackerNode, YoloNode
 
 vc = VidChain(db_path="./forensic_vault")
 
 surveillance_chain = VideoChain(nodes=[
     AdaptiveKeyframeNode(change_threshold=1.5),  # High sensitivity
-    LlavaNode(model="moondream"),
+    YoloNode(),                                  # Structured detections
+    TrackerNode(),
+    LlavaNode(model_name="moondream"),           # Semantic scene description
     OcrNode(),
-    TrackerNode()
 ])
 
 video_id = vc.ingest(

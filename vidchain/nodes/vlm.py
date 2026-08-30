@@ -49,11 +49,11 @@ class LlavaNode(BaseNode):
             )
             vlm_description = response.get('message', {}).get('content', "").strip()
             
-            # Write this ultra-rich description to the objects or scene context
-            context["objects"] = vlm_description
+            # Preserve structured detections while adding semantic scene context.
+            context["scene_description"] = vlm_description
             
         except Exception as e:
             print(f"   ⚠️ [VLM Error]: {e}")
-            context["objects"] = "VLM Error"
+            context["scene_description"] = "VLM Error"
 
         return context

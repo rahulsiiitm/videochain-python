@@ -55,7 +55,8 @@ class VidChain:
 
         # GraphRAG knowledge graph (Isolated per video)
         self.knowledge_graph = TemporalKnowledgeGraph()
-        self.active_timeline: List[dict] = []  
+        self.active_timeline: List[dict] = []
+        self.active_video_id: Optional[str] = None
         
         # ── Master Intelligence (Global Knowledge Graph) ────────────────
         self.global_graph = TemporalKnowledgeGraph()
@@ -98,7 +99,7 @@ class VidChain:
             # ── High-Fidelity Default Pipeline ──────────────────────
             # This aligns the Web Dashboard with the 'analyze' CLI
             from vidchain.pipeline import VideoChain
-            from vidchain.nodes import AdaptiveKeyframeNode, WhisperNode, LlavaNode, OcrNode, TrackerNode
+            from vidchain.nodes import AdaptiveKeyframeNode, WhisperNode, LlavaNode, OcrNode, TrackerNode, YoloNode
             
             if self.config["verbose"]:
                 print("[VidChain] Executing High-Fidelity Forensic Pipeline (VLM + Whisper + LK Tracking)...")
@@ -107,6 +108,7 @@ class VidChain:
             default_chain = VideoChain(
                 nodes=[
                     AdaptiveKeyframeNode(change_threshold=5.0),
+                    YoloNode(),
                     TrackerNode(),
                     WhisperNode(model_size="base"),
                     LlavaNode(model_name="moondream"), 
@@ -123,6 +125,7 @@ class VidChain:
                 _audio_path = None
 
         self.active_timeline = fused_timeline
+        self.active_video_id = v_id
 
         # ── Indexing Block ────────────────────────────────────────────
         if not fused_timeline:
@@ -238,6 +241,28 @@ class VidChain:
     # Developer utilities
     # ------------------------------------------------------------------
 
+    def summarize_video(self, video_id: str, mode: str = "concise", **kwargs) -> str:
+        """Summarize one indexed video using its complete, ID-bound timeline.
+
+        The depth keyword is accepted as a backwards-compatible alias for mode.
+        """
+        mode = kwargs.pop("depth", mode)
+        if mode not in {"concise", "detailed"}:
+            raise ValueError("mode must be either 'concise' or 'detailed'")
+
+        timeline = self.get_video_timeline(video_id)
+        request = (
+            "Provide a brief summary of this video."
+            if mode == "concise"
+            else "Provide a detailed forensic summary of this video."
+        )
+        return self.ask(
+            request,
+            video_id=video_id,
+            timeline=timeline,
+            **kwargs,
+        )
+
     def get_video_timeline(self, video_id: str) -> List[Dict[str, Any]]:
         """Retrieves the full event list for a specific video ID. Strictly ID-bound."""
         if not video_id:
@@ -260,6 +285,9 @@ class VidChain:
                 except Exception as e:
                     print(f"[VidChain] [ERROR] Failed to load archived timeline for {video_id}: {e}")
         
+        if self.active_video_id == video_id:
+            return self.active_timeline
+
         return []
 
     def set_llm(self, model_identifier: str):

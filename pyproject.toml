@@ -1,13 +1,15 @@
 [build-system]
-requires = ["setuptools>=61.0", "wheel"]
+requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "vidchain"
-version = "1.0.1"
+dynamic = ["version"]
 description = "VidChain: High-fidelity multimodal RAG framework featuring the IRIS Intelligence Agent"
 readme = "README.md"
 requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [{ name = "Rahul Sharma", email = "rahulsharma.hps@gmail.com" }]
 keywords = [
     "video-rag", "multimodal", "ai", "computer-vision",
@@ -17,7 +19,6 @@ classifiers = [
     "Development Status :: 5 - Production/Stable",
     "Intended Audience :: Developers",
     "Intended Audience :: Science/Research",
-    "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
@@ -115,7 +116,10 @@ vidchain-studio  = "vidchain.ui.desktop:main_app"
 
 # ── Package discovery ──────────────────────────────────────────────────────
 [tool.setuptools]
-license-files = []
+include-package-data = true
+
+[tool.setuptools.dynamic]
+version = { attr = "vidchain.__version__" }
 
 [tool.setuptools.packages.find]
 where   = ["."]
@@ -125,7 +129,6 @@ exclude = ["tests*", "examples*", "scripts*"]
 [tool.setuptools.package-data]
 vidchain = [
     "py.typed",          # PEP 561 marker — signals this package has type hints
-    "models/classes.txt",
     "web_dist/**/*",
 ]
 

@@ -1,4 +1,4 @@
-from typing import Dict, Any, List, Tuple
+from typing import Any, Dict
 from vidchain.nodes.base import BaseNode
 from vidchain.processors.tracker import TemporalTracker
 
@@ -17,13 +17,13 @@ class TrackerNode(BaseNode):
         
         Args:
             context: Shared memory containing:
-                - 'frame': np.ndarray (current video frame)
-                - 'raw_detections': List[Tuple[str, int, int, int, int]] (latest YOLO outputs)
-                - 'timestamp': float (current video time)
+                - 'current_frame': np.ndarray (current video frame)
+                - 'detections': latest YOLO outputs
+                - 'time': float (current video time)
         """
         frame = context.get("current_frame")
-        detections = context.get("raw_detections", [])
-        timestamp = context.get("timestamp", 0.0)
+        detections = context.get("detections", context.get("raw_detections", []))
+        timestamp = context.get("time", context.get("timestamp", 0.0))
         
         if frame is None:
             return context
@@ -33,6 +33,7 @@ class TrackerNode(BaseNode):
         
         # Inject results into context for subsequent nodes and indexing
         context["camera_motion"] = tracker_results.get("camera_motion", "static")
-        context["tracked_subjects"] = tracker_results.get("tracked_subjects", [])
+        context["tracks"] = tracker_results.get("tracked_subjects", [])
+        context["tracked_subjects"] = context["tracks"]  # Compatibility alias
         
         return context

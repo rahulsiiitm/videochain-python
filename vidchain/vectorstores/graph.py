@@ -64,7 +64,8 @@ class TemporalKnowledgeGraph:
 
             # ── Parse tracking field (legacy pipeline) ────
             entities_this_frame = []
-            for track_str in event.get("tracking") or []:
+            track_entries = event.get("tracks") or event.get("tracked_subjects") or event.get("tracking") or []
+            for track_str in track_entries:
                 entity = self._extract_entity_id(track_str)
                 if entity:
                     entities_this_frame.append(entity)

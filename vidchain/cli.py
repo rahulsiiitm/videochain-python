@@ -29,7 +29,7 @@ def print_hardware_status():
 def main():
     parser = argparse.ArgumentParser(description="vidchain: Multimodal RAG CLI")
     parser.add_argument("video_path", help="Path to the video file")
-    parser.add_argument("--llm", default="gemini/gemini-2.5-flash", help="LLM backend")
+    parser.add_argument("--llm", default="ollama/llama3", help="LLM backend")
     parser.add_argument("--ocr-lang", nargs="+", default=["en"], help="OCR languages")
     parser.add_argument("--query", help="Single-shot query", default=None)
     parser.add_argument(
@@ -86,11 +86,12 @@ def main():
     
     if not args.fast:
         vlm_model = args.vlm  # defaults to "moondream"
-        from vidchain.nodes import LlavaNode
+        from vidchain.nodes import LlavaNode, YoloNode
         print(f"[INFO] Mode: HIGH-FIDELITY (VLM: {vlm_model} + Action + OCR)")
         chain = VideoChain(
             nodes=[
                 AdaptiveKeyframeNode(change_threshold=5.0),
+                YoloNode(),
                 TrackerNode(),
                 WhisperNode(model_size="base"),
                 LlavaNode(model_name=vlm_model),
@@ -104,9 +105,9 @@ def main():
         chain = VideoChain(
             nodes=[
                 AdaptiveKeyframeNode(change_threshold=5.0),
+                YoloNode(confidence=0.5),
                 TrackerNode(),
                 WhisperNode(model_size="base"),
-                YoloNode(confidence=0.5),
                 OcrNode(languages=args.ocr_lang),
             ],
             frame_skip=30 # 1 FPS for speed

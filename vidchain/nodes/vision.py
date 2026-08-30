@@ -11,7 +11,7 @@ class YoloNode(BaseNode):
         """
         Extracts objects from the current frame using YOLO.
         Expects 'current_frame' (NumPy array) in context memory.
-        Writes 'objects' and 'raw_detections' back to context.
+        Writes object summaries and canonical detections back to context.
         """
         frame = context.get("current_frame")
         if frame is None:
@@ -19,6 +19,7 @@ class YoloNode(BaseNode):
             
         summary, avg_conf, raw_detections = self.engine.predict(frame)
         context["objects"] = summary
-        context["raw_detections"] = raw_detections
+        context["detections"] = raw_detections
+        context["raw_detections"] = raw_detections  # Compatibility alias
         
         return context

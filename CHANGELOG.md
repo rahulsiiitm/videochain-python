@@ -2,6 +2,27 @@
 
 All notable changes to VidChain are documented here.
 
+## [1.0.2] - 2026-08-30
+
+### Fixed
+- Repaired the corrupted `vidchain.scripts` package initializer that broke installed CLI commands.
+- Restored `VidChain.summarize_video()` and active-video timeline lookup.
+- Normalized detector, tracker, VLM, and GraphRAG event fields while retaining compatibility aliases.
+- Corrected the default detector/tracker ordering in library and CLI pipelines.
+
+### Changed
+- Default CLI reasoning model is now the local `ollama/llama3` backend.
+- Sensor node exports are lazy, avoiding eager loading of optional ML frameworks.
+- Packaging now uses one dynamic version source and includes the MIT license and PEP 561 marker.
+- README examples now match the shipped APIs and dashboard port.
+
+### Removed
+- Deleted obsolete frontend page backups, stale integration scripts, and the duplicate top-level training script.
+
+### Verification
+- Added distribution, event-contract, and summary compatibility tests.
+- Verified wheel and source distributions compile and contain valid metadata and license files.
+
 ---
 
 ## [1.0.0-Stable] — 2026-04-25 (The "Production Stable" Release)

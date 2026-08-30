@@ -3,6 +3,7 @@ from typing import List, Dict, Any, Optional, Callable
 import cv2  # type: ignore
 
 from .nodes.base import BaseNode
+from .schema import EventContext
 
 class VideoChain:
     """
@@ -65,12 +66,13 @@ class VideoChain:
                     current_time = round(frame_idx / fps, 2)
                     
                     # Initialize shared memory context
-                    context: Dict[str, Any] = {
+                    context: EventContext = {
                         "video_path": video_path,
                         "audio_path": _audio_path,
                         "current_frame": frame,
                         "current_time": current_time,
                         "time": current_time,  # Normalized key for RAG compatibility
+                        "timestamp": current_time,  # Backwards-compatible alias
                         "frame_idx": frame_idx
                     }
                     

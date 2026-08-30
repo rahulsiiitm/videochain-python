@@ -11,7 +11,7 @@ class OcrNode(BaseNode):
         
     def process(self, context: Dict[str, Any]) -> Dict[str, Any]:
         frame = context.get("current_frame")
-        objects = context.get("objects", "")
+        objects = context.get("objects") or context.get("scene_description", "")
         current_time = context.get("current_time", 0.0)
         
         context["ocr"] = None
