@@ -5,7 +5,12 @@ from typing import List, Dict, Any, Optional
 
 
 class ChromaStore:
-    def __init__(self, persist_dir: Optional[str] = None, collection_name: str = "video_index"):
+    def __init__(
+        self,
+        persist_dir: Optional[str] = None,
+        collection_name: str = "video_index",
+        embedding_model: str = "BAAI/bge-base-en-v1.5",
+    ):
         """
         If persist_dir is None, Chroma runs in Ephemeral (In-Memory) mode.
         If a path is provided, it becomes a persistent database.
@@ -20,7 +25,7 @@ class ChromaStore:
         self.collection = self.client.get_or_create_collection(
             name=collection_name,
             embedding_function=embedding_functions.SentenceTransformerEmbeddingFunction(
-                model_name="BAAI/bge-base-en-v1.5"
+                model_name=embedding_model
             )
         )
 
@@ -52,7 +57,10 @@ class ChromaStore:
         ids = [f"{video_id}_{i}" for i in range(len(documents))]
         sanitized = self._sanitize_metadata(video_id, metadatas)
 
-        self.collection.add(
+        # Upsert keeps re-ingestion (and resume) of the same video_id idempotent.
+        # Drop stale events first so a shorter re-run leaves no orphans behind.
+        self.collection.delete(where={"video_id": video_id})
+        self.collection.upsert(
             ids=ids,
             documents=documents,
             metadatas=sanitized
@@ -80,7 +88,10 @@ class ChromaStore:
         Clamps n_results to the collection size to avoid ChromaDB errors.
         """
         where_filter = {"video_id": video_id} if video_id else None
-        n_results = min(n_results, self.collection.count()) or 1
+        collection_count = self.collection.count()
+        if collection_count == 0:
+            return {"ids": [[]], "documents": [[]], "metadatas": [[]], "distances": [[]]}
+        n_results = min(n_results, collection_count)
 
         return self.collection.query(
             query_texts=[query_text],

@@ -300,9 +300,13 @@ export default function VidChainDashboard() {
         body: JSON.stringify({ query: userMsg, session_id: activeSessionId, video_id: activeSession?.video_id }) 
       });
       
-      if (!res.ok) throw new Error("IRIS Neural Error");
-      
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const reason = data.response ?? data.detail ?? "IRIS Neural Error";
+        addLog(`IRIS query failed: ${reason}`, "error");
+        setMessages(prev => [...prev, { id: `err-${Date.now()}`, sender: "iris", text: String(reason), timestamp: timeStr() }]);
+        return;
+      }
       setMessages(prev => [...prev, { 
         id: `b-${Date.now()}`, 
         sender: "iris", 

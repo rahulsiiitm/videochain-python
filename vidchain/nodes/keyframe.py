@@ -1,7 +1,12 @@
+import logging
+
 import cv2
 import numpy as np
 from typing import Dict, Any, Optional
 from .base import BaseNode
+
+logger = logging.getLogger(__name__)
+
 
 class AdaptiveKeyframeNode(BaseNode):
     """
@@ -16,7 +21,7 @@ class AdaptiveKeyframeNode(BaseNode):
         self.diff_cutoff = diff_cutoff
         
         self.prev_gray: Optional[np.ndarray] = None
-        print(f"[AdaptiveKeyframeNode] Initialized (Threshold: {self.change_threshold}%)")
+        logger.info("Initialized (threshold: %s%%)", self.change_threshold)
         
     def process(self, context: Dict[str, Any]) -> Dict[str, Any]:
         frame = context.get("current_frame")
@@ -43,7 +48,7 @@ class AdaptiveKeyframeNode(BaseNode):
         if change_pct < self.change_threshold:
             # Frame is too visually identical. Abort the pipeline here to save GPU compute.
             context["skip_frame"] = True
-            print(f"   ⏩ [Keyframe Tracker] Skipping identical frame at {context.get('current_time')}s")
+            logger.debug("Skipping identical frame at %ss", context.get("current_time"))
         else:
             # Significant visual change detected. Process it and update reference frame.
             self.prev_gray = curr_gray_blurred

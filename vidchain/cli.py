@@ -2,7 +2,7 @@ import argparse
 import sys
 import os
 import warnings
-import torch
+import importlib.util
 
 # ==========================================
 # 🛑 AGGRESSIVE WARNING SUPPRESSION
@@ -13,10 +13,10 @@ os.environ["TOKENIZERS_PARALLELISM"] = "false"
 os.environ["TF_CPP_MIN_LOG_LEVEL"] = "3"
 os.environ["HF_HUB_DISABLE_IMPLICIT_TOKEN"] = "1"
 
-from vidchain.client import VidChain
-
 def print_hardware_status():
     """Prints current GPU status and VRAM usage."""
+    import torch
+
     if torch.cuda.is_available():
         gpu_name = torch.cuda.get_device_name(0)
         vram_total = torch.cuda.get_device_properties(0).total_memory / (1024**3)
@@ -58,6 +58,34 @@ def main():
     if not os.path.exists(args.video_path):
         print(f"[ERROR] Video file not found: {args.video_path}")
         sys.exit(1)
+
+    required = {
+        "ultralytics": "vision",
+        "whisper": "audio",
+        "moviepy": "audio",
+        "easyocr": "ocr",
+    }
+    if not args.fast:
+        required["ollama"] = "vision"
+    if args.emotion:
+        required["deepface"] = "emotion"
+    if args.action:
+        required["torchvision"] = "vision"
+    missing_extras = sorted(
+        {
+            extra
+            for module, extra in required.items()
+            if importlib.util.find_spec(module) is None
+        }
+    )
+    if missing_extras:
+        extras = ",".join(missing_extras)
+        parser.error(
+            "sensor dependencies are missing; run: "
+            f'pip install "vidchain[{extras}]"'
+        )
+
+    from vidchain.client import VidChain
 
     print(f"\n[INFO] VidChain Analysis — {args.video_path}")
     print(f"[INFO] LLM: {args.llm} | OCR languages: {args.ocr_lang}")

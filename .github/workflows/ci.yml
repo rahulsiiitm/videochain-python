@@ -1,0 +1,82 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install ruff
+        run: python -m pip install ruff
+
+      # Only real defects (syntax errors, undefined names, bad imports) fail the build.
+      # Style rules are reported by the broader check below without blocking.
+      - name: "Ruff (blocking: errors and undefined names)"
+        run: ruff check vidchain tests --select E9,F63,F7,F82 --output-format=github
+
+      - name: "Ruff (advisory: full ruleset)"
+        run: ruff check vidchain tests --output-format=github
+        continue-on-error: true
+
+  test:
+    name: Tests (${{ matrix.os }}, Python ${{ matrix.python-version }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python-version: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+
+      # Lightweight set: enough to import the SDK and server without the GPU/ML stack.
+      # Heavy sensors (torch, ultralytics, whisper, easyocr) are stubbed or skipped in tests.
+      - name: Install test dependencies
+        run: >
+          python -m pip install
+          pytest numpy opencv-python-headless networkx psutil litellm python-dotenv
+          chromadb sentence-transformers fastapi uvicorn httpx pydantic
+
+      - name: Run tests
+        run: python -m pytest tests -q
+
+  package:
+    name: Build and check package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Build and validate
+        run: |
+          python -m pip install build twine
+          python -m build
+          python -m twine check dist/*

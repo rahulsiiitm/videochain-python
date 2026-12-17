@@ -1,0 +1,12 @@
+{
+  "cases": [
+    {
+      "id": "example-entry",
+      "video_id": "replace-with-indexed-video-id",
+      "question": "When did the person enter through the door?",
+      "expected_timestamps": [10.0],
+      "expected_terms": ["person", "door"],
+      "tolerance_seconds": 2.0
+    }
+  ]
+}

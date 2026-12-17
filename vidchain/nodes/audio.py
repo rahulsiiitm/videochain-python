@@ -10,15 +10,17 @@ class WhisperNode(BaseNode):
     def __init__(self, model_size: str = "base"):
         self.engine = AudioProcessor(model_size=model_size)
         self.segments_cache = None
-        
+        self._cached_audio_path = None
+
     def process(self, context: Dict[str, Any]) -> Dict[str, Any]:
         """
         Expects 'audio_path' and 'current_time' (float) in context.
         Writes 'audio' (the transcribed text at that exact time) to context.
         """
-        # Run transcription exactly once and cache it
-        if self.segments_cache is None:
-            audio_path = context.get("audio_path")
+        # Run transcription once per audio file and cache it
+        audio_path = context.get("audio_path")
+        if self.segments_cache is None or audio_path != self._cached_audio_path:
+            self._cached_audio_path = audio_path
             if audio_path:
                 self.segments_cache = self.engine.transcribe(audio_path)
             else:

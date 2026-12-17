@@ -2,34 +2,39 @@ import os
 import json
 import time
 import uuid
+import re
+import asyncio
 import uvicorn
 import webbrowser
 import threading
+from pathlib import Path
 from fastapi import FastAPI, HTTPException, BackgroundTasks, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel
 from typing import Optional, List, Dict
 from vidchain.client import VidChain
 from vidchain.telemetry import HardwareMonitor
+from vidchain import __version__
 
 app = FastAPI(
     title="IRIS (Intelligent Retrieval & Insight System)",
     description="Local 'Intelligent Retrieval & Insight System' API — Persistent Edition",
-    version="1.0.0-Stable"
+    version=__version__,
 )
 
 # ── Secure Media Gateway ──────────────────────────────────────────────────────
 @app.get("/api/media-stream")
 def stream_media(path: str):
-    """IRIS Gateway: Streams local video assets for insight review."""
-    if not os.path.exists(path):
-        # Fallback: maybe it's just a filename in the current dir
-        if os.path.exists(os.path.basename(path)):
-            path = os.path.basename(path)
-        else:
-            raise HTTPException(status_code=404, detail=f"Media not found: {path}")
-    return FileResponse(path)
+    """Stream only media paths explicitly registered to a saved session."""
+    candidate = Path(path).expanduser().resolve()
+    if not candidate.is_file():
+        raise HTTPException(status_code=404, detail="Media not found")
+    if candidate.suffix.lower() not in {".mp4", ".avi", ".mov", ".mkv", ".webm"}:
+        raise HTTPException(status_code=400, detail="Unsupported media type")
+    if candidate not in _registered_media_paths():
+        raise HTTPException(status_code=403, detail="Media path is not registered to a session")
+    return FileResponse(candidate)
 
 app.add_middleware(
     CORSMiddleware,
@@ -40,13 +45,15 @@ app.add_middleware(
 )
 
 # ── Storage & Status Hub ────────────────────────────────────────────────────────
-STORAGE_DIR   = "vidchain_storage"
+STORAGE_DIR   = os.environ.get("VIDCHAIN_STORAGE_DIR", "vidchain_storage")
 SESSIONS_DIR  = os.path.join(STORAGE_DIR, "sessions")
 
 # Stores live status of processing session: {session_id: "status_text"}
 status_hub: Dict[str, str] = {}
 # Stores kill signals for active sessions: {session_id: True}
 interrupt_hub: Dict[str, bool] = {}
+session_lock = threading.RLock()
+TERMINAL_JOB_STATES = {"idle", "completed", "failed", "interrupted"}
 
 # Distribution paths for bundled Spider-Net Portal
 WEB_DIST_DIR = os.path.join(os.path.dirname(__file__), "web_dist")
@@ -60,18 +67,71 @@ def _sessions_dir() -> str:
     return SESSIONS_DIR
 
 def _session_path(session_id: str) -> str:
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", session_id):
+        raise HTTPException(status_code=400, detail="Invalid session id")
     return os.path.join(_sessions_dir(), f"{session_id}.json")
 
 def _load_session(session_id: str) -> dict:
     p = _session_path(session_id)
-    if os.path.exists(p):
-        with open(p, "r", encoding="utf-8") as f:
-            return json.load(f)
+    with session_lock:
+        if os.path.exists(p):
+            with open(p, "r", encoding="utf-8") as f:
+                return json.load(f)
     return {}
 
 def _save_session(session: dict):
-    with open(_session_path(session["id"]), "w", encoding="utf-8") as f:
-        json.dump(session, f, ensure_ascii=False, indent=2)
+    path = _session_path(session["id"])
+    temp_path = f"{path}.{threading.get_ident()}.tmp"
+    with session_lock:
+        with open(temp_path, "w", encoding="utf-8") as f:
+            json.dump(session, f, ensure_ascii=False, indent=2)
+        os.replace(temp_path, path)
+
+
+def _registered_media_paths() -> set[Path]:
+    paths: set[Path] = set()
+    for summary in _list_sessions():
+        session = _load_session(summary["id"])
+        video_path = session.get("video_path")
+        if video_path:
+            try:
+                paths.add(Path(video_path).expanduser().resolve())
+            except OSError:
+                continue
+    return paths
+
+
+def _set_job(
+    session_id: str,
+    *,
+    state: str,
+    kind: Optional[str] = None,
+    status: Optional[str] = None,
+    error: Optional[str] = None,
+) -> dict:
+    session = _load_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    job = dict(session.get("job") or {})
+    now = time.time()
+    job.update({"state": state, "updated_at": now})
+    if kind:
+        job["kind"] = kind
+    if status is not None:
+        job["status"] = status
+        status_hub[session_id] = status
+    if error is not None:
+        job["error"] = error
+    elif state not in {"failed", "interrupted"}:
+        job.pop("error", None)
+    if state in {"running", "queued"} and "started_at" not in job:
+        job["started_at"] = now
+    if state in TERMINAL_JOB_STATES:
+        job["finished_at"] = now
+    session["job"] = job
+    session["updated_at"] = now
+    _save_session(session)
+    return job
 
 def _create_session(title: str = "New Insight Session", save: bool = True) -> dict:
     session = {
@@ -79,43 +139,51 @@ def _create_session(title: str = "New Insight Session", save: bool = True) -> di
         "title": title,
         "created_at": time.time(),
         "updated_at": time.time(),
-        "messages": []
+        "messages": [],
+        "job": {"state": "idle", "status": "Idle", "updated_at": time.time()},
     }
     if save:
         _save_session(session)
     return session
 
-def _append_message(session_id: str, sender: str, text: str, video_id: Optional[str] = None, confidence: Optional[int] = None, telemetry: Optional[dict] = None, snapshots: Optional[list] = None) -> dict:
-    session = _load_session(session_id)
-    if not session:
-        session = _create_session()
-        session_id = session["id"]
+def _append_message(
+    session_id: str,
+    sender: str,
+    text: str,
+    video_id: Optional[str] = None,
+    confidence: Optional[int] = None,
+    telemetry: Optional[dict] = None,
+    snapshots: Optional[list] = None,
+    evidence: Optional[list] = None,
+    grounded: Optional[bool] = None,
+) -> dict:
+    with session_lock:
+        session = _load_session(session_id)
+        if not session:
+            session = _create_session()
+            session_id = session["id"]
 
-    msg = {
-        "id": f"{sender}-{int(time.time()*1000)}",
-        "sender": sender,
-        "text": text,
-        "timestamp": time.strftime("%H:%M"),
-        "video_id": video_id,
-        "confidence": confidence,
-        "telemetry": telemetry,
-        "snapshots": snapshots
-    }
-    session["messages"].append(msg)
-    
-    # NEW: Securely and permanently bind the session to this video context
-    # We update the root even if video_id is None to ensure consistency 
-    # (though in practice v_id should always be present during ingest)
-    if video_id and session.get("video_id") != video_id:
-        session["video_id"] = video_id
-        
-    session["updated_at"] = time.time()
+        msg = {
+            "id": f"{sender}-{int(time.time()*1000)}",
+            "sender": sender,
+            "text": text,
+            "timestamp": time.strftime("%H:%M"),
+            "video_id": video_id,
+            "confidence": confidence,
+            "telemetry": telemetry,
+            "snapshots": snapshots,
+            "evidence": evidence,
+            "grounded": grounded,
+        }
+        session["messages"].append(msg)
+        if video_id and session.get("video_id") != video_id:
+            session["video_id"] = video_id
+        session["updated_at"] = time.time()
 
-    # Auto-title from first user message
-    if sender == "user" and session["title"] == "New Insight Session":
-        session["title"] = text[:48].strip() + ("..." if len(text) > 48 else "")
+        if sender == "user" and session["title"] == "New Insight Session":
+            session["title"] = text[:48].strip() + ("..." if len(text) > 48 else "")
 
-    _save_session(session)
+        _save_session(session)
     return msg
 
 def _list_sessions() -> List[dict]:
@@ -132,7 +200,8 @@ def _list_sessions() -> List[dict]:
                         "created_at": s.get("created_at", 0),
                         "updated_at": s.get("updated_at", 0),
                         "message_count": len(s.get("messages", [])),
-                        "video_id": s.get("video_id")
+                        "video_id": s.get("video_id"),
+                        "job": s.get("job", {"state": "idle", "status": "Idle"}),
                     })
             except Exception:
                 pass
@@ -165,6 +234,16 @@ def startup_event():
     print("[IRIS] Waking up neural microservice...")
     os.makedirs(STORAGE_DIR, exist_ok=True)
     os.makedirs(SESSIONS_DIR, exist_ok=True)
+    for session_summary in _list_sessions():
+        session_id = session_summary["id"]
+        job = session_summary.get("job") or {}
+        if job.get("state") in {"queued", "running", "cancelling"}:
+            _set_job(
+                session_id,
+                state="interrupted",
+                status="Interrupted",
+                error="Server restarted before the job completed.",
+            )
 
     # Always persist to STORAGE_DIR — survives restarts
     vc = VidChain(db_path=STORAGE_DIR)
@@ -177,6 +256,7 @@ def startup_event():
 def health_check():
     return {
         "status": "online",
+        "version": __version__,
         "indexed_videos": vc.list_indexed_videos() if vc else [],
     }
 
@@ -185,9 +265,12 @@ def health_check():
 @app.post("/api/sessions/{session_id}/interrupt")
 def interrupt_session(session_id: str):
     """Neural Killswitch: Sends a stop signal to the active session nodes."""
+    if not _load_session(session_id):
+        raise HTTPException(status_code=404, detail="Session not found")
     print(f"[IRIS] Interrupt signal received for session: {session_id}")
     interrupt_hub[session_id] = True
-    return {"status": "interrupt_signal_sent"}
+    job = _set_job(session_id, state="cancelling", status="Cancelling...")
+    return {"status": "interrupt_signal_sent", "job": job}
 
 @app.get("/api/sessions")
 def list_sessions():
@@ -248,15 +331,8 @@ def delete_session(session_id: str):
 def query_video(req: QueryRequest):
     if not vc:
         raise HTTPException(status_code=500, detail="VidChain Engine offline")
-        
-    # ── Concurrency Locking (v1.0.0 Production Hardening) ───────────
-    session_id = req.session_id
-    current_status = status_hub.get(session_id, "Idle")
-    if current_status not in ["Idle", "Error", "Interrupted"]:
-        raise HTTPException(
-            status_code=400, 
-            detail="IRIS is currently busy. Please wait for the current background task to finish before asking questions."
-        )
+    if req.stream:
+        raise HTTPException(status_code=400, detail="Streaming responses are not supported yet")
 
     # Load session and identify context
     session = _load_session(req.session_id) if req.session_id else None
@@ -264,6 +340,12 @@ def query_video(req: QueryRequest):
         session = _create_session()
     
     session_id = session["id"]
+    current_state = (session.get("job") or {}).get("state", "idle")
+    if current_state not in TERMINAL_JOB_STATES:
+        raise HTTPException(
+            status_code=409,
+            detail="IRIS is currently busy. Wait for or cancel the active job.",
+        )
     
     # ── Session isolation logic ───────────────────────────────────
     # 1. Resolve private chat history
@@ -277,7 +359,12 @@ def query_video(req: QueryRequest):
     timeline = vc.get_video_timeline(video_id) if video_id else []
 
     try:
-        status_hub[session_id] = "Neural Retrieval: Finding evidence..."
+        _set_job(
+            session_id,
+            state="running",
+            kind="query",
+            status="Neural Retrieval: Finding evidence...",
+        )
         # ── Instant Persistence ───────────────────────────────────
         # Save the user's question immediately so it's not lost on refresh
         _append_message(session_id, "user", req.query, video_id)
@@ -285,7 +372,7 @@ def query_video(req: QueryRequest):
 
         # Prepare arguments: only pass timeline if we actually found one
         def neural_status_cb(msg: str):
-            status_hub[session_id] = msg
+            _set_job(session_id, state="running", kind="query", status=msg)
 
         ask_kwargs = {
             "video_id": video_id,
@@ -298,7 +385,12 @@ def query_video(req: QueryRequest):
             ask_kwargs["timeline"] = timeline
 
         # Run engine with Neural HUD monitoring
-        status_hub[session_id] = "Neural Reasoning: Consulting LLM..."
+        _set_job(
+            session_id,
+            state="running",
+            kind="query",
+            status="Neural Reasoning: Consulting LLM...",
+        )
         result = vc.ask(req.query, **ask_kwargs)
         
         # Extract structured intel
@@ -306,18 +398,32 @@ def query_video(req: QueryRequest):
         confidence = result.get("confidence", 75)
         telemetry_stats = result.get("telemetry", {})
         snapshots = result.get("snapshots", [])
+        evidence = result.get("evidence", [])
+        grounded = bool(result.get("grounded", evidence))
         
         # Append IRIS response to persistent memory
-        _append_message(session_id, "iris", answer, video_id, confidence=confidence, telemetry=telemetry_stats, snapshots=snapshots)
+        _append_message(
+            session_id,
+            "iris",
+            answer,
+            video_id,
+            confidence=confidence,
+            telemetry=telemetry_stats,
+            snapshots=snapshots,
+            evidence=evidence,
+            grounded=grounded,
+        )
         _save_session(_load_session(session_id)) # Final persistence lock
-        status_hub[session_id] = "Idle"
+        _set_job(session_id, state="completed", kind="query", status="Idle")
         
         return {
             "response": answer,
             "session_id": session_id,
             "confidence": confidence,
             "telemetry": telemetry_stats,
-            "snapshots": snapshots
+            "snapshots": snapshots,
+            "evidence": evidence,
+            "grounded": grounded,
         }
     except Exception as e:
         print(f"[IRIS] Neural Error: {str(e)}")
@@ -326,8 +432,22 @@ def query_video(req: QueryRequest):
             error_msg = "My 'Neural Timeout' was triggered. This segment is very complex and my local processors couldn't finish in time. Try asking for a shorter summary!"
         
         _append_message(session_id, "iris", error_msg, video_id)
-        status_hub[session_id] = "Error"
-        return {"response": error_msg, "status": "error"}
+        _set_job(
+            session_id,
+            state="failed",
+            kind="query",
+            status="Error",
+            error=str(e),
+        )
+        return JSONResponse(
+            status_code=504 if "timeout" in str(e).lower() else 500,
+            content={
+                "response": error_msg,
+                "status": "error",
+                "session_id": session_id,
+                "detail": str(e),
+            },
+        )
 
 
 # ── Ingest ────────────────────────────────────────────────────────────────────
@@ -335,17 +455,28 @@ def _background_ingest(video_source: str, video_id: Optional[str], session_id: s
     fname = os.path.basename(video_source)
     print(f"[VidChain Server] Background ingest started: {fname} (ID: {video_id})")
     try:
-        status_hub[session_id] = "Initializing Transformers..."
+        _set_job(
+            session_id,
+            state="running",
+            kind="ingest",
+            status="Initializing Transformers...",
+        )
+        last_persisted = 0.0
         
         # We hook into the pipeline's progress callback to update our status hub
         def _progress_cb(node_name: str, msg: str):
+            nonlocal last_persisted
             # Check for interrupt signal
             if interrupt_hub.get(session_id):
                 print(f"[IRIS] Aborting ingest for {session_id} per user request.")
-                status_hub[session_id] = "Interrupted"
                 raise InterruptedError("Operation cancelled by user.")
             
-            status_hub[session_id] = f"[{node_name}] {msg}"
+            status = f"[{node_name}] {msg}"
+            status_hub[session_id] = status
+            now = time.monotonic()
+            if now - last_persisted >= 1.0:
+                _set_job(session_id, state="running", kind="ingest", status=status)
+                last_persisted = now
             print(f"[Neural Telemetry] {session_id} -> {node_name}: {msg}")
 
         # Ensure interrupt flag is cleared before starting
@@ -354,15 +485,30 @@ def _background_ingest(video_source: str, video_id: Optional[str], session_id: s
         # Ingest with explicit ID binding
         v_id = vc.ingest(video_source, video_id=video_id, progress_callback=_progress_cb) # type: ignore
         
-        status_hub[session_id] = "Idle"
         _append_message(
             session_id,
             "system",
             f"Ingestion complete — {fname}. Evidence locked and isolated.",
             v_id,
         )
+        _set_job(session_id, state="completed", kind="ingest", status="Idle")
+    except InterruptedError as e:
+        _set_job(
+            session_id,
+            state="interrupted",
+            kind="ingest",
+            status="Interrupted",
+            error=str(e),
+        )
+        _append_message(session_id, "system", f"Ingestion interrupted — {fname}.", video_id)
     except Exception as e:
-        status_hub[session_id] = "Error"
+        _set_job(
+            session_id,
+            state="failed",
+            kind="ingest",
+            status="Error",
+            error=str(e),
+        )
         print(f"[VidChain Server] Ingest failed: {e}")
         _append_message(session_id, "system", f"Ingestion failed for {fname}: {e}")
 
@@ -381,10 +527,10 @@ def ingest_video(req: IngestRequest, background_tasks: BackgroundTasks):
         session_id = session["id"]
 
     # ── Concurrency Locking (v1.0.0 Production Hardening) ───────────
-    current_status = status_hub.get(session_id, "Idle")
-    if current_status not in ["Idle", "Error", "Interrupted"]:
+    current_state = (session.get("job") or {}).get("state", "idle")
+    if current_state not in TERMINAL_JOB_STATES:
         raise HTTPException(
-            status_code=400, 
+            status_code=409,
             detail="IRIS is currently busy processing this session. Please wait for the current operation to finish."
         )
 
@@ -395,7 +541,12 @@ def ingest_video(req: IngestRequest, background_tasks: BackgroundTasks):
     session["updated_at"] = time.time()
     _save_session(session)
 
-    status_hub[session_id] = "Starting Ingestion..."
+    _set_job(
+        session_id,
+        state="queued",
+        kind="ingest",
+        status="Starting Ingestion...",
+    )
     background_tasks.add_task(_background_ingest, req.video_source, video_id, session_id)
     return {
         "status": "processing",
@@ -404,6 +555,30 @@ def ingest_video(req: IngestRequest, background_tasks: BackgroundTasks):
         "video_path": req.video_source,
         "message": f"Ingestion started for {req.video_source}",
     }
+
+
+@app.post("/api/sessions/{session_id}/resume")
+def resume_session(session_id: str, background_tasks: BackgroundTasks):
+    """Retry an interrupted or failed ingestion using its persisted source."""
+    session = _load_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    job = session.get("job") or {}
+    if job.get("kind") != "ingest" or job.get("state") not in {"failed", "interrupted"}:
+        raise HTTPException(status_code=409, detail="No interrupted ingestion is available to resume")
+    video_source = session.get("video_path")
+    if not video_source or not os.path.isfile(video_source):
+        raise HTTPException(status_code=404, detail="The original video source is unavailable")
+
+    interrupt_hub[session_id] = False
+    _set_job(session_id, state="queued", kind="ingest", status="Resuming Ingestion...")
+    background_tasks.add_task(
+        _background_ingest,
+        video_source,
+        session.get("video_id"),
+        session_id,
+    )
+    return {"status": "processing", "session_id": session_id, "job": "ingest"}
 
 
 # ── Knowledge Gateway ──────────────────────────────────────────────────────────
@@ -442,18 +617,54 @@ def get_video_knowledge(video_id: str):
 @app.get("/api/sessions/{session_id}/status")
 def get_live_status(session_id: str):
     """Neural Handshake: Returns the current active sensor node and hardware load."""
+    session = _load_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    job = session.get("job") or {"state": "idle", "status": "Idle"}
     return {
-        "status": status_hub.get(session_id, "Idle"),
-        "telemetry": HardwareMonitor.get_instant_sample()
+        "status": status_hub.get(session_id, job.get("status", "Idle")),
+        "state": job.get("state", "idle"),
+        "job": job,
+        "telemetry": HardwareMonitor.get_instant_sample(),
     }
+
+
+@app.get("/api/sessions/{session_id}/events")
+async def stream_session_events(session_id: str, request: Request):
+    """Stream persisted job state changes using Server-Sent Events."""
+    if not _load_session(session_id):
+        raise HTTPException(status_code=404, detail="Session not found")
+
+    async def events():
+        previous = None
+        while not await request.is_disconnected():
+            session = _load_session(session_id)
+            job = session.get("job") or {"state": "idle", "status": "Idle"}
+            payload = {
+                "status": status_hub.get(session_id, job.get("status", "Idle")),
+                "state": job.get("state", "idle"),
+                "job": job,
+            }
+            rendered = json.dumps(payload, sort_keys=True)
+            if rendered != previous:
+                yield f"data: {rendered}\n\n"
+                previous = rendered
+            await asyncio.sleep(0.5)
+
+    return StreamingResponse(
+        events(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 # ── Spider-Net Portal Serving ────────────────────────────────────────────────
 @app.get("/{rest_of_path:path}", include_in_schema=False)
 def serve_dashboard(rest_of_path: str):
     """Serves the static Next.js export or redirects to index.html for SPA."""
-    asset_path = os.path.join(WEB_DIST_DIR, rest_of_path)
-    if os.path.isfile(asset_path):
+    web_root = Path(WEB_DIST_DIR).resolve()
+    asset_path = (web_root / rest_of_path).resolve()
+    if web_root in asset_path.parents and asset_path.is_file():
         return FileResponse(asset_path)
     
     # Fallback to index.html for React routing
@@ -471,16 +682,10 @@ def open_browser():
     webbrowser.open("http://localhost:8000")
 
 def main_cli():
-    print("=========================================")
-    print("  IRIS Intelligence Suite v1.0.0-Stable")
-    print("  Portal : http://localhost:8000")
-    print("  Storage: ./vidchain_storage")
-    print("=========================================")
-    
-    # Auto-launch the browser in a background thread
-    threading.Thread(target=open_browser, daemon=True).start()
-    
-    uvicorn.run("vidchain.serve:app", host="0.0.0.0", port=8000, reload=False)
+    """Backward-compatible alias for the dependency-light server command."""
+    from vidchain.serve_cli import main
+
+    return main()
 
 if __name__ == "__main__":
     main_cli()

@@ -1,4 +1,6 @@
 import os
+import shutil
+import tempfile
 from typing import List, Dict, Any, Optional, Callable
 import cv2  # type: ignore
 
@@ -35,9 +37,13 @@ class VideoChain:
             
         # ── Audio extraction (Automatic) ──────────────────────────
         _audio_path = audio_path
+        temp_dir: Optional[str] = None
         if _audio_path is None:
             from moviepy import VideoFileClip
-            temp_audio = video_path.rsplit(".", 1)[0] + "_pipeline_temp.wav"
+            # Extract into a private temp dir (never next to the source video);
+            # it is removed when the run finishes, even on failure.
+            temp_dir = tempfile.mkdtemp(prefix="vidchain_audio_")
+            temp_audio = os.path.join(temp_dir, "audio.wav")
             try:
                 with VideoFileClip(video_path) as clip:
                     if clip.audio:
@@ -97,6 +103,9 @@ class VideoChain:
                 
         finally:
             cap.release()
-            
+            if temp_dir:
+                shutil.rmtree(temp_dir, ignore_errors=True)
+
         print(f"[VideoChain] Pipeline complete. Extracted {len(timeline)} events.")
-        return timeline, _audio_path
+        # Pipeline-owned temp audio is deleted above, so only caller-provided audio is reported.
+        return timeline, audio_path

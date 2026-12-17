@@ -2,6 +2,22 @@
 
 All notable changes to VidChain are documented here.
 
+## [Unreleased]
+
+### Fixed
+- Summaries now include VLM scene captions (`scene_description`).
+- `embedding_provider` is honoured by the vector store instead of a hardcoded model.
+- Re-ingesting or resuming a `video_id` replaces its vectors instead of failing on duplicate ids.
+- Pipeline audio is extracted to a private temp directory and always cleaned up (previously a `_pipeline_temp.wav` was left next to the video).
+- `WhisperNode` re-transcribes when the audio file changes instead of reusing a stale cache.
+- `/api/query` returns real 4xx/5xx status codes on failure, and the dashboard shows the server's message; `stream=True` is rejected explicitly instead of silently ignored.
+- Desktop studio no longer raises `NameError` when reporting ingest or query errors.
+- Keyframe node uses `logging` instead of printing for every skipped frame.
+
+### Added
+- Pull-request CI: lint, tests on Linux and Windows (Python 3.11 and 3.12), and package build check.
+- Regression tests for the fixes above.
+
 ## [1.0.2] - 2026-08-30
 
 ### Fixed

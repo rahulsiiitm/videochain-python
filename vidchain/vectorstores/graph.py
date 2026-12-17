@@ -7,7 +7,8 @@ enabling multi-hop detective queries that flat ChromaDB cannot answer.
 """
 
 import re
-import pickle
+import json
+import os
 from typing import List, Dict, Any, Optional, Tuple
 from collections import defaultdict
 
@@ -104,6 +105,7 @@ class TemporalKnowledgeGraph:
                     else:
                         self.G[e1][e2].setdefault("timestamps", []).append(ts)
 
+            if event.get("audio"):
                 audio_node = f"{prefix}audio:{ts}"
                 self.G.add_node(audio_node, type="audio", time=ts, video_id=video_id)
                 self.G.add_edge(t_node, audio_node, relation="audio_at")
@@ -320,8 +322,16 @@ class TemporalKnowledgeGraph:
         if video_id in self.video_segments:
             del self.video_segments[video_id]
         
-        # Clean up entity_timestamps cache (complex because it's a flat list)
-        # We'll just rebuild it for safety or leave as is (it's mostly for fuzzy search)
+        # Rebuild the timestamp cache from surviving timestamp -> entity/OCR edges.
+        rebuilt: Dict[str, List[float]] = defaultdict(list)
+        for timestamp_node, target, edge in self.G.edges(data=True):
+            timestamp_data = self.G.nodes[timestamp_node]
+            if timestamp_data.get("type") != "timestamp":
+                continue
+            if edge.get("relation") in {"detects", "screen_shows"}:
+                rebuilt[target].append(float(timestamp_data.get("time", 0.0)))
+        self.entity_timestamps = defaultdict(list, rebuilt)
+        self._is_built = self.G.number_of_nodes() > 0
         
         print(f"[GraphRAG] Global Sync: Purged context for {video_id}. Remaining nodes: {self.G.number_of_nodes()}")
 
@@ -341,25 +351,49 @@ class TemporalKnowledgeGraph:
     # ──────────────────────────────────────────────────────
 
     def save_to_disk(self, file_path: str):
-        """Pickles the graph and metadata to disk."""
+        """Persist the graph as JSON using an atomic replace."""
+        if not file_path.lower().endswith(".json"):
+            raise ValueError("Graph files must use the safe .json format")
         data = {
-            "G": self.G,
+            "format_version": 1,
+            "graph": nx.node_link_data(self.G),
             "entity_timestamps": dict(self.entity_timestamps),
-            "timeline_length": self.timeline_length
+            "timeline_length": self.timeline_length,
+            "video_segments": self.video_segments,
         }
-        with open(file_path, "wb") as f:
-            pickle.dump(data, f)
+        os.makedirs(os.path.dirname(os.path.abspath(file_path)), exist_ok=True)
+        temp_path = f"{file_path}.tmp"
+        with open(temp_path, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False)
+        os.replace(temp_path, file_path)
         print(f"[GraphRAG] Persistent index saved -> {file_path}")
 
-    def load_from_disk(self, file_path: str) -> bool:
-        """Loads a pickled graph from disk. Returns True on success."""
+    def load_from_disk(self, file_path: str, allow_unsafe_pickle: bool = False) -> bool:
+        """Load a graph, refusing legacy pickle files unless explicitly trusted."""
         try:
-            with open(file_path, "rb") as f:
-                data = pickle.load(f)
+            if file_path.lower().endswith(".pkl"):
+                if not allow_unsafe_pickle:
+                    print(
+                        "[GraphRAG] Legacy pickle skipped for safety. "
+                        "Re-ingest the video or set allow_unsafe_legacy_graph=True for trusted local data."
+                    )
+                    return False
+                import pickle
+
+                with open(file_path, "rb") as f:
+                    data = pickle.load(f)
                 self.G = data["G"]
-                self.entity_timestamps = defaultdict(list, data["entity_timestamps"])
-                self.timeline_length = data["timeline_length"]
-                self._is_built = True
+            else:
+                with open(file_path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                self.G = nx.node_link_graph(data["graph"])
+
+            self.entity_timestamps = defaultdict(list, data.get("entity_timestamps", {}))
+            self.timeline_length = float(data.get("timeline_length", 0.0))
+            self.video_segments = {
+                key: tuple(value) for key, value in data.get("video_segments", {}).items()
+            }
+            self._is_built = True
             print(f"[GraphRAG] Persistent index loaded from -> {file_path}")
             return True
         except Exception as e:

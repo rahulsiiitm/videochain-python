@@ -21,6 +21,7 @@ class VideoSummarizer:
         """Converts a raw event into a dense string for the LLM to read."""
         ts = event.get('time') or event.get('current_time') or event.get('timestamp', 0)
         parts = [f"[{ts}s]"]
+        if event.get('scene_description'): parts.append(f"Scene: {event['scene_description']}")
         if event.get('action'): parts.append(f"Action: {event['action']}")
         if event.get('objects'): parts.append(f"Visuals: {event['objects']}")
         if event.get('ocr'): parts.append(f"Text: {event['ocr']}")
