@@ -30,10 +30,10 @@ jobs:
 
       # Only real defects (syntax errors, undefined names, bad imports) fail the build.
       # Style rules are reported by the broader check below without blocking.
-      - name: Ruff (blocking: errors and undefined names)
+      - name: "Ruff (blocking: errors and undefined names)"
         run: ruff check vidchain tests --select E9,F63,F7,F82 --output-format=github
 
-      - name: Ruff (advisory: full ruleset)
+      - name: "Ruff (advisory: full ruleset)"
         run: ruff check vidchain tests --output-format=github
         continue-on-error: true
 
