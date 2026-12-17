@@ -59,7 +59,9 @@ def main():
 
     print("="*40)
     if cuda_available:
-        print("\033[92mVidChain v1.0.0-Stable is Production-Ready!\033[0m")
+        from vidchain import __version__
+
+        print(f"\033[92mVidChain v{__version__} hardware checks completed.\033[0m")
     else:
         print("\033[93mHardware warning: CPU-Only mode active.\033[0m")
 

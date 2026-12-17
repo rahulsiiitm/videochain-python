@@ -1,6 +1,6 @@
 """Shared event schema for VidChain sensor nodes."""
 
-from typing import Any, List, Optional, Tuple, TypedDict
+from typing import Any, Dict, List, Optional, Tuple, TypedDict
 
 
 Detection = Tuple[str, int, int, int, int]
@@ -28,3 +28,26 @@ class EventContext(TypedDict, total=False):
     action: str
     emotion: str
     camera_motion: str
+
+
+class EvidenceItem(TypedDict, total=False):
+    """One retrieved sensor observation supporting a query response."""
+
+    text: str
+    timestamp: float
+    video_id: str
+    modalities: List[str]
+    relevance: float
+    snapshot: str
+
+
+class QueryResult(TypedDict, total=False):
+    """Stable rich-response contract used by the SDK and REST API."""
+
+    answer: str
+    evidence: List[EvidenceItem]
+    grounded: bool
+    confidence: int
+    telemetry: Dict[str, Any]
+    snapshots: List[Dict[str, Any]]
+    intent: str

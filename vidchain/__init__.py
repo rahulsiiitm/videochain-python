@@ -25,7 +25,7 @@ def __getattr__(name):
     raise AttributeError(f"module 'vidchain' has no attribute '{name}'")
 
 
-__version__ = "1.0.2"
+__version__ = "1.1.0"
 __author__ = "Rahul Sharma"
 __license__ = "MIT"
 __all__ = ["VidChain", "VideoChain"]

@@ -8,6 +8,7 @@ Features: Zero-Config Ingestion, Lazy Model Loading, and Lifecycle Callbacks.
 import os
 import uuid
 import json
+import importlib.util
 from typing import Optional, Dict, Any, Callable, List
 from vidchain.rag import RAGEngine
 from vidchain.vectorstores.chroma import ChromaStore
@@ -24,6 +25,7 @@ class VidChain:
             "verbose":            True,
             "save_kb_json":       True,   # write knowledge_base.json alongside ChromaDB
             "kb_json_path":       "knowledge_base.json",
+            "allow_unsafe_legacy_graph": False,
         }
         if config:
             self.config.update(config)
@@ -66,11 +68,15 @@ class VidChain:
         if self.graph_dir:
             os.makedirs(self.graph_dir, exist_ok=True)
             # Load Master Graph for cross-video intelligence
-            global_p = os.path.join(self.graph_dir, "global_graph.pkl")
-            if os.path.exists(global_p):
-                self.global_graph.load_from_disk(global_p)
-                if self.config["verbose"]:
-                    print(f"[IRIS] Master Intelligence Loaded: {self.global_graph.describe()}")
+            global_path = os.path.join(self.graph_dir, "global_graph.json")
+            legacy_path = os.path.join(self.graph_dir, "global_graph.pkl")
+            if os.path.exists(global_path):
+                self.global_graph.load_from_disk(global_path)
+            elif os.path.exists(legacy_path) and self.config["allow_unsafe_legacy_graph"]:
+                if self.global_graph.load_from_disk(legacy_path, allow_unsafe_pickle=True):
+                    self.global_graph.save_to_disk(global_path)
+            if self.config["verbose"] and self.global_graph._is_built:
+                print(f"[IRIS] Master Intelligence Loaded: {self.global_graph.describe()}")
 
     # ------------------------------------------------------------------
     # Core pipeline
@@ -94,10 +100,30 @@ class VidChain:
         if chain:
             if self.config["verbose"]:
                 print("[VidChain] Executing Custom VideoChain...")
-            fused_timeline, _audio_path = chain.run(video_source)
+            fused_timeline, _audio_path = chain.run(
+                video_source, progress_callback=progress_callback
+            )
         else:
             # ── High-Fidelity Default Pipeline ──────────────────────
             # This aligns the Web Dashboard with the 'analyze' CLI
+            profile_modules = {
+                "vision": ("ultralytics", "ollama"),
+                "audio": ("whisper", "moviepy"),
+                "ocr": ("easyocr",),
+            }
+            missing_profiles = [
+                profile
+                for profile, modules in profile_modules.items()
+                if any(importlib.util.find_spec(module) is None for module in modules)
+            ]
+            if missing_profiles:
+                extras = ",".join(missing_profiles)
+                raise RuntimeError(
+                    "The default ingestion pipeline needs optional sensor dependencies. "
+                    f'Install them with: pip install "vidchain[{extras}]" '
+                    'or use pip install "vidchain[full]".'
+                )
+
             from vidchain.pipeline import VideoChain
             from vidchain.nodes import AdaptiveKeyframeNode, WhisperNode, LlavaNode, OcrNode, TrackerNode, YoloNode
             
@@ -145,6 +171,7 @@ class VidChain:
         
         # ── Build GraphRAG Knowledge Graphs ────────────────────────────
         # 1. Update Local Session Graph
+        self.knowledge_graph = TemporalKnowledgeGraph()
         self.knowledge_graph.build_from_timeline(fused_timeline, video_id=v_id)
         # 2. Update Master Intelligence Graph (Additive)
         self.global_graph.build_from_timeline(fused_timeline, video_id=v_id)
@@ -156,10 +183,10 @@ class VidChain:
         # ── Save Isolated Graphs ───────────────────────────────────────
         if self.graph_dir:
             # Save local
-            per_video_graph = os.path.join(self.graph_dir, f"graph_{v_id}.pkl")
+            per_video_graph = os.path.join(self.graph_dir, f"graph_{v_id}.json")
             self.knowledge_graph.save_to_disk(per_video_graph)
             # Save Master
-            global_p = os.path.join(self.graph_dir, "global_graph.pkl")
+            global_p = os.path.join(self.graph_dir, "global_graph.json")
             self.global_graph.save_to_disk(global_p)
             
             if self.config["verbose"]:
@@ -197,12 +224,26 @@ class VidChain:
 
     def _load_video_context(self, video_id: Optional[str]):
         """Hot-swaps the active knowledge graph based on the video context."""
-        if not video_id or not self.graph_dir:
+        if not video_id:
+            return
+        if not self.graph_dir:
+            if video_id != self.active_video_id:
+                self.knowledge_graph = TemporalKnowledgeGraph()
             return
 
-        per_video_graph = os.path.join(self.graph_dir, f"graph_{video_id}.pkl")
-        if os.path.exists(per_video_graph):
-            self.knowledge_graph.load_from_disk(per_video_graph)
+        graph = TemporalKnowledgeGraph()
+        graph_path = os.path.join(self.graph_dir, f"graph_{video_id}.json")
+        legacy_path = os.path.join(self.graph_dir, f"graph_{video_id}.pkl")
+        loaded = graph.load_from_disk(graph_path) if os.path.exists(graph_path) else False
+        if (
+            not loaded
+            and os.path.exists(legacy_path)
+            and self.config["allow_unsafe_legacy_graph"]
+        ):
+            loaded = graph.load_from_disk(legacy_path, allow_unsafe_pickle=True)
+            if loaded:
+                graph.save_to_disk(graph_path)
+        self.knowledge_graph = graph
 
     def ask(
         self, 
@@ -211,7 +252,7 @@ class VidChain:
         history: Optional[List[dict]] = None,
         stream: bool = False, 
         **kwargs
-    ) -> str:
+    ) -> Any:
         # 1. Load the specific graph for this video context
         self._load_video_context(video_id)
 
@@ -225,15 +266,12 @@ class VidChain:
         if self.global_graph._is_built:
             global_context = self.global_graph.get_graph_context(query)
             
-        # 4. Neural Intersection: Combine both for the RAG Engine
-        combined_graph_context = f"{local_context}\n\n[GLOBAL MASTER INTELLIGENCE]\n{global_context}"
+        # Keep local and global contexts separate. The RAG router selects the
+        # appropriate scope and cannot leak cross-video facts into local answers.
         if "graph_context" not in kwargs:
-            kwargs["graph_context"] = combined_graph_context
-            
-        # Context Binding: 
-        # Ensure we are strictly using the provided timeline or searching the correct video_id.
-        if "timeline" not in kwargs or not kwargs["timeline"]:
-            pass
+            kwargs["graph_context"] = local_context
+        if "global_graph_context" not in kwargs:
+            kwargs["global_graph_context"] = global_context
             
         return self.rag_engine.query(query, stream=stream, history=history, video_id=video_id, **kwargs)
 
@@ -309,7 +347,7 @@ class VidChain:
                 self.global_graph.remove_video_context(video_id)
                 # Save the updated Master Graph
                 if self.graph_dir:
-                    global_p = os.path.join(self.graph_dir, "global_graph.pkl")
+                    global_p = os.path.join(self.graph_dir, "global_graph.json")
                     self.global_graph.save_to_disk(global_p)
 
             # 3. Scrub Physical Artifacts
@@ -327,12 +365,16 @@ class VidChain:
                                     os.remove(audio_p)
                                     if self.config["verbose"]:
                                         print(f"[VidChain] Purged temp audio: {audio_p}")
-                    except: pass
+                    except (OSError, ValueError) as e:
+                        if self.config["verbose"]:
+                            print(f"[VidChain] Could not clean temp audio for {video_id}: {e}")
                     os.remove(kb_path)
             
             if self.graph_dir:
-                p = os.path.join(self.graph_dir, f"graph_{video_id}.pkl")
-                if os.path.exists(p): os.remove(p)
+                for suffix in (".json", ".pkl"):
+                    p = os.path.join(self.graph_dir, f"graph_{video_id}{suffix}")
+                    if os.path.exists(p):
+                        os.remove(p)
 
             if self.config["verbose"]:
                 print(f"[VidChain] Forensic memory fully purged for: {video_id}")
@@ -342,8 +384,10 @@ class VidChain:
             
             # 2. Scrub Master Graph
             if self.graph_dir:
-                global_p = os.path.join(self.graph_dir, "global_graph.pkl")
-                if os.path.exists(global_p): os.remove(global_p)
+                for filename in ("global_graph.json", "global_graph.pkl"):
+                    global_p = os.path.join(self.graph_dir, filename)
+                    if os.path.exists(global_p):
+                        os.remove(global_p)
                 # Reset in-memory
                 from vidchain.vectorstores.graph import TemporalKnowledgeGraph
                 self.global_graph = TemporalKnowledgeGraph()

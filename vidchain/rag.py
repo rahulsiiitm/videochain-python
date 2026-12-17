@@ -1,13 +1,10 @@
 import os
 import json
-import time
-import cv2
 import base64
-import numpy as np
 import traceback
 from typing import Any, List, Dict, Optional
 from vidchain.telemetry import HardwareMonitor
-from sentence_transformers import CrossEncoder
+from vidchain.schema import EvidenceItem, QueryResult
 from dotenv import load_dotenv
 from litellm import completion
 
@@ -40,6 +37,8 @@ class RAGEngine:
         # Load Reranker once to save VRAM later
         print(f"[INFO] Booting IRIS Reranker...")
         try:
+            from sentence_transformers import CrossEncoder
+
             self.reranker = CrossEncoder(reranker_model)
         except Exception as e:
             print(f"[ERROR] Reranker failed to load: {e}. Standard search will be used.")
@@ -71,6 +70,8 @@ class RAGEngine:
         if not video_path or not os.path.exists(video_path):
             return None
         try:
+            import cv2
+
             cap = cv2.VideoCapture(video_path)
             # Set position in milliseconds
             cap.set(cv2.CAP_PROP_POS_MSEC, timestamp * 1000)
@@ -101,8 +102,9 @@ class RAGEngine:
         1. BE DIRECT & FRIENDLY: Keep your helpful IRIS persona. A very brief friendly greeting is okay, but get to the answer immediately. No long introductory paragraphs.
         2. ON-POINT CONTENT: Do not provide a full video summary unless explicitly asked. Focus entirely on answering the user's specific question.
         3. CHRONOLOGICAL EVIDENCE: Support your answers with specific timestamps from the sensor logs.
-        4. SENSOR GROUND TRUTH: 
-           - Speech (Whisper) and Screen Text (OCR) are 100% accurate.
+        4. SENSOR EVIDENCE:
+           - Speech, OCR, object detection, and VLM captions can all contain errors.
+           - Treat observations as evidence, not certainty, and state uncertainty when signals conflict.
            - Visuals/Llava: Use for general appearance and context.
            - Camera Motion: Use to differentiate between subject movement and camera panning.
         5. TEMPORAL PERSISTENCE: If you see a time gap between two logs (e.g., [10s] and [15s]), assume the state, visuals, and actions of the first log persisted throughout that entire duration until the next log begins.
@@ -118,50 +120,142 @@ class RAGEngine:
             return prompt
         return prompt + f"\n\n## TEMPORAL KNOWLEDGE GRAPH (Entity Tracking Facts):\n{graph_context}"
 
-    def _retrieve(self, question: str, video_id: Optional[str] = None) -> str:
+    @staticmethod
+    def _timestamp(document: str, metadata: Dict[str, Any]) -> float:
+        for key in ("time", "current_time", "timestamp"):
+            try:
+                return float(metadata[key])
+            except (KeyError, TypeError, ValueError):
+                continue
+        try:
+            return float(document.split("s]", 1)[0].strip("["))
+        except (ValueError, IndexError):
+            return 0.0
+
+    @staticmethod
+    def _modalities(metadata: Dict[str, Any]) -> List[str]:
+        mapping = {
+            "scene": "visual",
+            "scene_description": "visual",
+            "objects": "visual",
+            "tracks": "tracking",
+            "tracked_subjects": "tracking",
+            "ocr": "ocr",
+            "audio": "audio",
+            "action": "action",
+            "emotion": "emotion",
+            "camera_motion": "motion",
+        }
+        return sorted(
+            {
+                modality
+                for key, modality in mapping.items()
+                if metadata.get(key) not in (None, "", "n/a", "none", [])
+            }
+        )
+
+    @classmethod
+    def _evidence_from_timeline(
+        cls, timeline: List[Dict[str, Any]], video_id: Optional[str], limit: int = 8
+    ) -> List[EvidenceItem]:
+        evidence: List[EvidenceItem] = []
+        for event in timeline[:limit]:
+            text = cls._serialize_entry(event)
+            evidence.append(
+                {
+                    "text": text,
+                    "timestamp": cls._timestamp(text, event),
+                    "video_id": video_id or "",
+                    "modalities": cls._modalities(event),
+                    "relevance": 1.0,
+                }
+            )
+        return evidence
+
+    @staticmethod
+    def _evidence_confidence(evidence: List[EvidenceItem]) -> int:
+        """Return a deterministic retrieval-quality indicator, not a truth probability."""
+        if not evidence:
+            return 0
+        relevance = [float(item.get("relevance", 0.0)) for item in evidence]
+        mean_relevance = sum(relevance) / len(relevance)
+        return min(95, round(40 + (40 * mean_relevance) + min(15, len(evidence) * 3)))
+
+    def _retrieve(
+        self, question: str, video_id: Optional[str] = None
+    ) -> tuple[str, List[str], List[EvidenceItem]]:
         """Retrieves, reranks, and chronologically sorts video events from ChromaDB."""
         if not self.vector_store:
-            return ""
+            return "", [], []
 
         try:
+            collection_count = self.vector_store.collection.count()
+            if collection_count == 0:
+                return "", [], []
             where_filter = {"video_id": video_id} if video_id else None
             results = self.vector_store.collection.query(
                 query_texts=[question],
-                n_results=self.top_k,
+                n_results=min(self.top_k, collection_count),
                 where=where_filter,
-                include=["documents", "metadatas"]
+                include=["documents", "metadatas", "distances"],
             )
 
             if not results or not results['documents'][0]:
-                return ""
+                return "", [], []
 
-            candidates = results['documents'][0]
+            documents = results["documents"][0]
+            metadatas = (results.get("metadatas") or [[]])[0]
+            distances = (results.get("distances") or [[]])[0]
+            candidates = [
+                {
+                    "document": document,
+                    "metadata": metadatas[index] if index < len(metadatas) else {},
+                    "distance": distances[index] if index < len(distances) else None,
+                }
+                for index, document in enumerate(documents)
+            ]
             
             # Reranking with Graceful Degradation
             if self.reranker:
                 try:
-                    pairs = [[question, doc] for doc in candidates]
+                    pairs = [[question, item["document"]] for item in candidates]
                     scores = self.reranker.predict(pairs)
-                    ranked = sorted(zip(scores, candidates), key=lambda x: x[0], reverse=True)
-                    top_docs = [doc for score, doc in ranked[:self.rerank_top_k]]
+                    for item, score in zip(candidates, scores):
+                        item["rerank_score"] = float(score)
+                    ranked = sorted(
+                        candidates, key=lambda item: item["rerank_score"], reverse=True
+                    )
+                    top_items = ranked[:self.rerank_top_k]
                 except Exception as re:
                     print(f"[WARNING] Reranker failed: {re}. Using first-order retrieval.")
-                    top_docs = candidates[:self.rerank_top_k]
+                    top_items = candidates[:self.rerank_top_k]
             else:
-                top_docs = candidates[:self.rerank_top_k]
+                top_items = candidates[:self.rerank_top_k]
 
             # Chronological Sort
-            def extract_time(text: str) -> float:
-                try:
-                    return float(text.split('s]')[0].strip('['))
-                except:
-                    return 0.0
-            top_docs.sort(key=extract_time)
-            
-            return "\n".join(top_docs), top_docs
+            top_items.sort(
+                key=lambda item: self._timestamp(item["document"], item["metadata"])
+            )
+            top_docs = [item["document"] for item in top_items]
+            evidence: List[EvidenceItem] = []
+            for item in top_items:
+                distance = item.get("distance")
+                relevance = 0.5 if distance is None else 1.0 / (1.0 + max(0.0, float(distance)))
+                metadata = item["metadata"]
+                evidence.append(
+                    {
+                        "text": item["document"],
+                        "timestamp": self._timestamp(item["document"], metadata),
+                        "video_id": str(metadata.get("video_id") or video_id or ""),
+                        "modalities": self._modalities(metadata),
+                        "relevance": round(relevance, 4),
+                    }
+                )
+
+            return "\n".join(top_docs), top_docs, evidence
         except Exception as e:
             print(f"[ERROR] Retrieval logic failure: {e}")
-            return "", []
+            return "", [], []
 
     # ------------------------------------------------------------------
     # Intent Routing (Phase Recognition)
@@ -199,41 +293,13 @@ class RAGEngine:
             print(f"[WARNING] Agentic Router failed: {e}. Defaulting to VIDEO_SEARCH.")
             return "VIDEO_SEARCH"
 
-    def _assess_confidence(self, answer: str, context: str) -> int:
-        """
-        Neural Verification Pulse: Self-evaluates certainty based on evidence.
-        """
-        if not context: return 30 # Hallucination risk is high with zero context
-        
-        prompt = f"""Rate your confidence in this forensic deduction from 0 to 100.
-        Evidence Context: {context[:500]}...
-        Your Answer: {answer}
-        
-        Consider: relevance, specificity, and factual alignment with logs.
-        Output ONLY the numerical score."""
-        
-        try:
-            api_base = "http://localhost:11434" if "ollama" in self.model_name.lower() else None
-            response = completion(
-                model=self.model_name,
-                messages=[{"role": "user", "content": prompt}],
-                max_tokens=10,
-                temperature=0.0,
-                api_base=api_base
-            )
-            score_text = response.choices[0].message.content.strip() #type: ignore
-            # Extract first number found
-            import re
-            match = re.search(r'\d+', score_text)
-            return int(match.group()) if match else 75
-        except:
-            return 75 # Default "High-Probability" fallback
-
-    # ------------------------------------------------------------------
-    # Public Agent Interface
-    # ------------------------------------------------------------------
-
-    def query(self, user_question: str, stream: bool = False, history: Optional[List[dict]] = None, **kwargs) -> str:
+    def query(
+        self,
+        user_question: str,
+        stream: bool = False,
+        history: Optional[List[dict]] = None,
+        **kwargs,
+    ) -> str | QueryResult:
         """
         Agentic Execution Loop with session-bound memory.
         If 'history' is provided, it uses that instead of self.chat_history.
@@ -244,7 +310,12 @@ class RAGEngine:
 
         # ── PHASE 3 & 2: CONTEXT GATHERING ──────────────────────────
         context_str = ""
-        graph_context = kwargs.get("graph_context", "")
+        evidence: List[EvidenceItem] = []
+        graph_context = (
+            kwargs.get("global_graph_context", "")
+            if intent == "GLOBAL_SEARCH"
+            else kwargs.get("graph_context", "")
+        )
 
         # ── PHASE 2: SUMMARIZE ──────────────────────────────────────
         if intent == "VIDEO_SUMMARY":
@@ -254,14 +325,24 @@ class RAGEngine:
             if not timeline or len(timeline) == 0:
                 print(f"[Agentic AI] [FALLBACK] Timeline missing for summary. Pivoting to Aggressive Forensic Search...")
                 # Automatic Fallback: Use search retrieval to build a summary context
-                context_str, _ = self._retrieve("Top forensic events and overall summary of the video", video_id=kwargs.get("video_id"))
+                context_str, _, evidence = self._retrieve(
+                    "Top forensic events and overall summary of the video",
+                    video_id=kwargs.get("video_id"),
+                )
                 if context_str:
                     # Reroute to a detailed conversational report using the search context
                     user_question = f"Provide a detailed forensic summary based on these observations: {user_question}"
                 else:
                     err_msg = "I cannot summarize the video without its knowledge base. Please re-ingest the video source first."
                     if "return_raw" in kwargs:
-                        return {"answer": err_msg, "telemetry": {}, "confidence": 0}
+                        return {
+                            "answer": err_msg,
+                            "telemetry": {},
+                            "confidence": 0,
+                            "evidence": [],
+                            "grounded": False,
+                            "intent": intent,
+                        }
                     return err_msg
             else:
                 video_id = kwargs.get("video_id")
@@ -276,9 +357,20 @@ class RAGEngine:
                                     print(f"[IRIS] Instant Recall: Summary retrieved from cache for {video_id}")
                                     cached_answer = kb_data["summary"]
                                     if "return_raw" in kwargs:
-                                        return {"answer": cached_answer, "telemetry": {}, "confidence": 100}
+                                        cached_evidence = self._evidence_from_timeline(
+                                            timeline, video_id
+                                        )
+                                        return {
+                                            "answer": cached_answer,
+                                            "telemetry": {},
+                                            "confidence": self._evidence_confidence(cached_evidence),
+                                            "evidence": cached_evidence,
+                                            "grounded": bool(cached_evidence),
+                                            "intent": intent,
+                                        }
                                     return cached_answer
-                        except: pass
+                        except (OSError, ValueError) as e:
+                            print(f"[WARNING] Summary cache unreadable for {video_id}: {e}")
 
                 print(f"[Agentic AI] Summarizing {len(timeline)} forensic events...")
                 summarizer = VideoSummarizer(model_name=self.model_name)
@@ -302,13 +394,18 @@ class RAGEngine:
                             with open(kb_path, "w", encoding="utf-8") as f:
                                 json.dump(kb_data, f, indent=4, ensure_ascii=False)
                             print(f"[IRIS] Intelligence archived for {video_id}")
-                        except: pass
+                        except (OSError, ValueError) as e:
+                            print(f"[WARNING] Could not cache summary for {video_id}: {e}")
 
                 if "return_raw" in kwargs:
+                    summary_evidence = self._evidence_from_timeline(timeline, video_id)
                     return {
                         "answer": answer,
                         "telemetry": {},
-                        "confidence": 100
+                        "confidence": self._evidence_confidence(summary_evidence),
+                        "evidence": summary_evidence,
+                        "grounded": bool(summary_evidence),
+                        "intent": intent,
                     }
                 return answer
 
@@ -316,11 +413,30 @@ class RAGEngine:
         top_nodes = []
         if intent == "GLOBAL_SEARCH":
             # Cross-video retrieval: Search everything in ChromaDB
-            context_str, top_nodes = self._retrieve(user_question, video_id=None)
+            context_str, top_nodes, evidence = self._retrieve(user_question, video_id=None)
             print(f"[Agentic AI] Global Intelligence scanning all forensic assets...")
         elif intent == "VIDEO_SEARCH":
             # Localized retrieval: Search only the current video context
-            context_str, top_nodes = self._retrieve(user_question, video_id=kwargs.get("video_id"))
+            context_str, top_nodes, evidence = self._retrieve(
+                user_question, video_id=kwargs.get("video_id")
+            )
+
+        if intent in {"VIDEO_SEARCH", "GLOBAL_SEARCH"} and not context_str:
+            answer = (
+                "I could not find supporting evidence for that question in the indexed video data. "
+                "Try a more specific query or re-ingest the source."
+            )
+            if "return_raw" in kwargs:
+                return {
+                    "answer": answer,
+                    "telemetry": {},
+                    "confidence": 0,
+                    "evidence": [],
+                    "grounded": False,
+                    "intent": intent,
+                    "snapshots": [],
+                }
+            return answer
             
         # ── PHASE 1: CONVERSATION (or combined reasoning) ────────────
         system_prompt = self._build_system_prompt(context_str)
@@ -362,11 +478,13 @@ class RAGEngine:
                             img_b64 = self._get_snapshot(video_path, ts)
                             if img_b64:
                                 snapshots.append({"timestamp": ts, "data": img_b64})
-                        except: continue
+                        except (ValueError, IndexError) as e:
+                            print(f"[IRIS] Skipping snapshot for malformed node: {e}")
+                            continue
 
                 # Extract structured intel
                 answer = response.choices[0].message.content.strip() #type: ignore
-                confidence = self._assess_confidence(answer, context_str)
+                confidence = self._evidence_confidence(evidence)
                 
                 # ── PERSISTENCE ───────────────────────────────────────────
                 if history is None:
@@ -381,7 +499,10 @@ class RAGEngine:
                         "answer": answer,
                         "telemetry": telemetry_stats,
                         "confidence": confidence,
-                        "snapshots": snapshots
+                        "snapshots": snapshots,
+                        "evidence": evidence,
+                        "grounded": bool(evidence),
+                        "intent": intent,
                     }
                 
                 return answer
@@ -398,7 +519,10 @@ class RAGEngine:
             return {
                 "answer": answer,
                 "telemetry": telemetry_stats,
-                "confidence": confidence
+                "confidence": confidence,
+                "evidence": evidence,
+                "grounded": False,
+                "intent": intent,
             }
         
         return answer

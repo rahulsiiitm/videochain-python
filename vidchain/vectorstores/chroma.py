@@ -80,7 +80,10 @@ class ChromaStore:
         Clamps n_results to the collection size to avoid ChromaDB errors.
         """
         where_filter = {"video_id": video_id} if video_id else None
-        n_results = min(n_results, self.collection.count()) or 1
+        collection_count = self.collection.count()
+        if collection_count == 0:
+            return {"ids": [[]], "documents": [[]], "metadatas": [[]], "distances": [[]]}
+        n_results = min(n_results, collection_count)
 
         return self.collection.query(
             query_texts=[query_text],

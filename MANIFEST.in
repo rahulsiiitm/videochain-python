@@ -1,0 +1,13 @@
+include README.md
+include CHANGELOG.md
+include LICENSE
+recursive-include vidchain/web_dist *
+recursive-exclude tests *
+recursive-exclude examples *
+recursive-exclude scripts *
+recursive-exclude scratch *
+recursive-exclude report *
+recursive-exclude assets *
+recursive-exclude models *
+recursive-exclude vidchain-web *
+global-exclude __pycache__ *.py[cod] *.pkl *.mp4 *.wav *.pt
