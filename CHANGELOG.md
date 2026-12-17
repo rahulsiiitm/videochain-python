@@ -2,7 +2,22 @@
 
 All notable changes to VidChain are documented here.
 
-## [Unreleased]
+## [1.1.0] - 2026-12-17
+
+### Added
+- Grounded answers: queries now return structured `evidence` (text, timestamp, video id, modalities, relevance), a `grounded` flag, and a retrieval-based confidence score.
+- `vidchain-doctor` environment diagnostics (profiles: core, local, server, full; optional model checks and JSON output).
+- `vidchain-eval` offline and live evaluation (timestamp recall, evidence precision, term recall, latency) against a JSON benchmark.
+- `vidchain-serve` launcher with `--host`, `--port`, `--storage-dir` and `--no-browser`.
+- Job-aware server sessions: persisted job state, `/api/sessions/{id}/status`, SSE `/api/sessions/{id}/events`, and `/api/sessions/{id}/resume` for failed or interrupted ingests.
+- Pull-request CI: lint, tests on Linux and Windows (Python 3.11 and 3.12), and package build check.
+- Regression tests for evidence, graph persistence, diagnostics, evaluation, distribution contents and the fixes below.
+
+### Changed
+- Knowledge graphs are stored as JSON. Legacy `.pkl` graphs load only with `allow_unsafe_legacy_graph=True`.
+- Packaging reworked: optional extras (`vision`, `audio`, `ocr`, `emotion`, `server`, `studio`, `clip`, `full`), `MANIFEST.in`, and a distribution verification script.
+- The media endpoint streams only videos registered to a saved session.
+- Bundled dashboard (`web_dist`) rebuilt from `vidchain-web`.
 
 ### Fixed
 - Summaries now include VLM scene captions (`scene_description`).

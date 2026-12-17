@@ -67,7 +67,7 @@ VidChain turns raw video into a queryable intelligence layer. Each ingested vide
 
 ```bash
 pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu121
-pip install vidchain
+pip install "vidchain[full]"   # or pick extras: vision, audio, ocr, emotion, server, studio, clip
 ```
 
 ### Option B — Install from source (for development)
@@ -165,6 +165,24 @@ vidchain-analyze video.mp4 --llm "gemini/gemini-2.5-flash"
 vidchain-analyze video.mp4 --vlm "llava:7b"
 ```
 
+### `vidchain-doctor`
+
+Checks that the environment can run VidChain and prints the exact `pip install` fix for anything missing.
+
+```bash
+vidchain-doctor --profile local        # core | local | server | full
+vidchain-doctor --profile full --json  # machine-readable output
+```
+
+### `vidchain-eval`
+
+Scores grounded answers against a JSON benchmark (timestamp recall, evidence precision, term recall, latency).
+
+```bash
+vidchain-eval cases.json --db-path ./forensic_vault --output report.json
+vidchain-eval cases.json --predictions predictions.json
+```
+
 ---
 
 ## SDK: Modular Sensor Matrix
@@ -225,7 +243,12 @@ Exposed when running `vidchain-serve`.
 | `POST` | `/api/sessions` | Create a new isolated neural session |
 | `POST` | `/api/ingest` | Submit a video file path for background processing |
 | `POST` | `/api/query` | Run a natural language query through the Agentic Router |
-| `GET` | `/api/media-stream` | Serve local video securely for frontend playback |
+| `GET` | `/api/sessions/{id}/status` | Current job state and hardware telemetry |
+| `GET` | `/api/sessions/{id}/events` | Server-Sent Events stream of job state changes |
+| `POST` | `/api/sessions/{id}/resume` | Retry a failed or interrupted ingestion |
+| `POST` | `/api/sessions/{id}/interrupt` | Cancel the running job |
+| `GET` | `/api/knowledge/{video_id}` | Stored timeline and metadata for a video |
+| `GET` | `/api/media-stream` | Serve a registered session video for frontend playback |
 
 ---
 

@@ -31,7 +31,9 @@ def verify_wheel(path: Path) -> list[str]:
             failures.append(f"forbidden artifact in wheel: {name}")
     if not any(name == "vidchain/py.typed" for name in names):
         failures.append("missing vidchain/py.typed")
-    if not any(name.endswith(".dist-info/LICENSE") for name in names):
+    if not any(
+        name.endswith((".dist-info/LICENSE", ".dist-info/licenses/LICENSE")) for name in names
+    ):
         failures.append("missing packaged license")
     return failures
 
