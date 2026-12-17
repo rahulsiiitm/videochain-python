@@ -174,8 +174,10 @@ url = "https://download.pytorch.org/whl/cu121"
 [tool.ruff]
 line-length    = 100
 target-version = "py311"
-select         = ["E", "F", "W", "I"]
-ignore         = ["E501"]   # line too long — handled by black
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I"]
+ignore = ["E501"]   # line too long — handled by black
 
 # ── Black formatter config ────────────────────────────────────────────────
 [tool.black]

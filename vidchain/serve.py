@@ -10,7 +10,7 @@ import threading
 from pathlib import Path
 from fastapi import FastAPI, HTTPException, BackgroundTasks, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel
 from typing import Optional, List, Dict
 from vidchain.client import VidChain
@@ -331,6 +331,8 @@ def delete_session(session_id: str):
 def query_video(req: QueryRequest):
     if not vc:
         raise HTTPException(status_code=500, detail="VidChain Engine offline")
+    if req.stream:
+        raise HTTPException(status_code=400, detail="Streaming responses are not supported yet")
 
     # Load session and identify context
     session = _load_session(req.session_id) if req.session_id else None
@@ -437,7 +439,15 @@ def query_video(req: QueryRequest):
             status="Error",
             error=str(e),
         )
-        return {"response": error_msg, "status": "error"}
+        return JSONResponse(
+            status_code=504 if "timeout" in str(e).lower() else 500,
+            content={
+                "response": error_msg,
+                "status": "error",
+                "session_id": session_id,
+                "detail": str(e),
+            },
+        )
 
 
 # ── Ingest ────────────────────────────────────────────────────────────────────

@@ -280,7 +280,7 @@ class VidChainStudio(ctk.CTk):
             self.current_video_id = data.get("video_id")
             self.after(0, lambda: self._ingest_done(True, data.get("message", "Ingestion started.")))
         except Exception as e:
-            self.after(0, lambda: self._ingest_done(False, str(e)))
+            self.after(0, lambda err=e: self._ingest_done(False, str(err)))
 
     def _ingest_done(self, success, message):
         self.ingesting = False
@@ -323,7 +323,7 @@ class VidChainStudio(ctk.CTk):
             answer = resp.json().get("response", "No response.")
             self.after(0, lambda: self._query_done(answer))
         except Exception as e:
-            self.after(0, lambda: self._query_done(f"[Error] {e}"))
+            self.after(0, lambda err=e: self._query_done(f"[Error] {err}"))
 
     def _query_done(self, answer):
         self.send_btn.configure(state="normal", text="Send  ➤")

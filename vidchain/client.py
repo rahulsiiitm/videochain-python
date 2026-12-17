@@ -39,7 +39,8 @@ class VidChain:
 
         self.vector_store = ChromaStore(
             persist_dir=db_path,
-            collection_name=self.config["collection_name"]
+            collection_name=self.config["collection_name"],
+            embedding_model=self.config["embedding_provider"],
         )
 
 

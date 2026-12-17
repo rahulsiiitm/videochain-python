@@ -304,6 +304,11 @@ class RAGEngine:
         Agentic Execution Loop with session-bound memory.
         If 'history' is provided, it uses that instead of self.chat_history.
         """
+        if stream:
+            raise NotImplementedError(
+                "Streaming responses are not supported yet; call with stream=False."
+            )
+
         # 1. Route Intent
         intent = self._route_intent(user_question)
         print(f"[Agentic AI] Active Phase: {intent}")
