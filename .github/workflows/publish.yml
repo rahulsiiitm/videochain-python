@@ -27,6 +27,13 @@ jobs:
       - name: Install release tooling
         run: python -m pip install --upgrade build twine
 
+      # Same lightweight set as ci.yml: enough to import the SDK and server.
+      - name: Install test dependencies
+        run: >
+          python -m pip install
+          pytest numpy opencv-python-headless networkx psutil litellm python-dotenv
+          chromadb sentence-transformers fastapi uvicorn httpx pydantic
+
       - name: Run unit tests
         run: python -m unittest discover -s tests -v
 
