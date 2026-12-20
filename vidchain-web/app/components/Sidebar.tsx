@@ -1,137 +1,128 @@
 "use client";
 
 import React from "react";
-import { Plus, Trash2, Edit2, Search, ChevronLeft, ChevronRight, FileText, Database, Shield } from "lucide-react";
-import { motion } from "framer-motion";
+import { Pencil, Plus, Trash2, PanelLeftClose, PanelLeftOpen, X } from "lucide-react";
+import type { Session } from "../lib/types";
 import { cn } from "./utils";
-
-interface Session {
-  id: string;
-  title: string;
-  message_count: number;
-}
 
 interface SidebarProps {
   sessions: Session[];
   activeSessionId: string | null;
-  sidebarCollapsed: boolean;
-  setSidebarCollapsed: (collapsed: boolean) => void;
+  collapsed: boolean;
+  setCollapsed: (v: boolean) => void;
+  mobileOpen: boolean;
+  closeMobile: () => void;
   loadSession: (id: string) => void;
   createSession: () => void;
-  deleteSession: (id: string, e: React.MouseEvent) => void;
-  startRename: (session: Session, e: React.MouseEvent) => void;
+  deleteSession: (id: string) => void;
+  startRename: (session: Session) => void;
   renamingId: string | null;
   renameValue: string;
-  setRenameValue: (val: string) => void;
+  setRenameValue: (v: string) => void;
   commitRename: () => void;
   renameInputRef: React.RefObject<HTMLInputElement | null>;
 }
 
-export function Sidebar({
-  sessions, activeSessionId, sidebarCollapsed, setSidebarCollapsed,
-  loadSession, createSession, deleteSession, startRename,
-  renamingId, renameValue, setRenameValue, commitRename, renameInputRef,
-}: SidebarProps) {
+function jobLabel(s: Session): string | null {
+  const state = s.job?.state;
+  if (state === "running" || state === "queued") return s.job?.kind === "query" ? "Answering" : "Analyzing";
+  if (state === "failed") return "Failed";
+  if (state === "interrupted") return "Stopped";
+  return null;
+}
+
+export function Sidebar(p: SidebarProps) {
+  const collapsed = p.collapsed;
   return (
-    <motion.aside
-      animate={{ width: sidebarCollapsed ? 64 : 260 }}
-      transition={{ duration: 0.2, ease: "easeOut" }}
-      className="relative flex flex-col border-r border-[#27272a] bg-[#09090b] shrink-0 overflow-hidden z-30"
-    >
-      {/* Header */}
-      <div className={cn(
-        "h-16 flex items-center shrink-0 px-5 mb-2",
-        sidebarCollapsed ? "justify-center" : "gap-3"
-      )}>
-        <div className="w-10 h-10 rounded overflow-hidden bg-black flex items-center justify-center border border-[#1a1a1a]">
-           <img src="/logo_noir_rembg.png" className="w-8 h-8 invert brightness-200" alt="IRIS" />
+    <>
+      {p.mobileOpen && <div className="fixed inset-0 z-30 bg-black/50 lg:hidden" onClick={p.closeMobile} aria-hidden />}
+      <aside
+        aria-label="Sessions"
+        className={cn(
+          "on-dark fixed inset-y-0 left-0 z-40 flex w-72 shrink-0 flex-col bg-side text-side-ink transition-transform lg:static lg:translate-x-0",
+          p.mobileOpen ? "translate-x-0" : "-translate-x-full",
+          collapsed ? "lg:w-16" : "lg:w-72"
+        )}
+      >
+        <div className={cn("flex h-14 items-center px-4", collapsed ? "lg:justify-center" : "justify-between")}>
+          <span className={cn("font-serif text-lg font-semibold tracking-tight", collapsed && "lg:hidden")}>VidChain</span>
+          <button type="button" onClick={p.closeMobile} className="rounded p-1 text-side-mute hover:text-side-ink lg:hidden" aria-label="Close sessions">
+            <X className="size-5" />
+          </button>
         </div>
-        {!sidebarCollapsed && (
-          <div className="flex flex-col">
-            <span className="text-[12px] font-black tracking-tighter text-white uppercase leading-none">IRIS</span>
-            <span className="text-[9px] text-muted-foreground font-bold uppercase tracking-widest opacity-50">Intelligence Suite</span>
-          </div>
-        )}
-      </div>
 
-      {/* Action */}
-      <div className="px-3 mb-4">
-        <button onClick={createSession}
-          className={cn(
-            "flex items-center justify-center rounded border border-[#222] bg-[#0c0c0c] hover:bg-[#1a1a1a] transition-all duration-200 text-white group",
-            sidebarCollapsed ? "w-10 h-10 mx-auto" : "w-full gap-2 px-3 py-2"
-          )}>
-          <Plus className={cn("shrink-0", sidebarCollapsed ? "w-5 h-5" : "w-4 h-4")} />
-          {!sidebarCollapsed && <span className="text-[11px] font-bold uppercase tracking-wider">New Session</span>}
-        </button>
-      </div>
+        <div className="px-3 pb-3">
+          <button
+            type="button"
+            onClick={p.createSession}
+            aria-label="New session"
+            className={cn("btn btn-primary", collapsed ? "w-full lg:px-0" : "w-full")}
+          >
+            <Plus className="size-4" aria-hidden />
+            <span className={cn(collapsed && "lg:hidden")}>New session</span>
+          </button>
+        </div>
 
-      {/* List */}
-      <div className="flex-1 overflow-y-auto px-3 space-y-1 pb-6 custom-scrollbar">
-        {!sidebarCollapsed && (
-          <p className="text-[9px] font-bold text-muted-foreground uppercase tracking-widest ml-2 mb-3 mt-4 opacity-40">Previous Sessions</p>
-        )}
-        
-        {sessions.map(s => {
-          const isActive = activeSessionId === s.id;
-          return (
-            <div key={s.id} onClick={() => loadSession(s.id)}
-              className={cn(
-                "group relative rounded cursor-pointer transition-all duration-200",
-                isActive 
-                  ? "bg-[#111] text-white border border-[#222]" 
-                  : "text-muted-foreground hover:bg-[#0c0c0c] hover:text-white"
-              )}>
-              
-              {sidebarCollapsed ? (
-                <div className="flex justify-center py-3">
-                   <FileText className={cn("w-5 h-5", isActive ? "text-white" : "text-muted-foreground")} />
-                </div>
-              ) : (
-                <div className="flex items-center gap-3 px-3 py-2.5">
-                  <FileText className={cn("w-3.5 h-3.5 shrink-0", isActive ? "text-white" : "text-muted-foreground")} />
-                  <div className="flex-1 min-w-0">
-                    {renamingId === s.id ? (
-                      <input ref={renameInputRef}
-                        className="w-full bg-black border border-white/20 rounded px-2 py-1 text-[12px] text-white focus:outline-none"
-                        value={renameValue} onChange={e => setRenameValue(e.target.value)}
-                        onBlur={commitRename} onKeyDown={e => e.key === "Enter" && commitRename()}
-                        onClick={e => e.stopPropagation()} />
-                    ) : (
-                      <div className="flex flex-col">
-                        <p className="text-[12px] font-bold truncate tracking-tight">{s.title}</p>
-                        <p className="text-[9px] text-muted-foreground font-medium">{s.message_count} insights</p>
-                      </div>
-                    )}
-                  </div>
-                  
-                    <div className="opacity-0 group-hover:opacity-100 flex items-center gap-2 transition-all shrink-0 ml-2">
-                      <button onClick={e => startRename(s, e)} className="p-1.5 hover:text-white transition-colors">
-                        <Edit2 className="w-3.5 h-3.5" />
+        <nav className={cn("min-h-0 flex-1 overflow-y-auto px-2 pb-3", collapsed && "lg:hidden")}>
+          {p.sessions.length === 0 && <p className="px-3 py-2 text-sm text-side-mute">Sessions you create will appear here.</p>}
+          <ul className="space-y-0.5">
+            {p.sessions.map(s => {
+              const active = p.activeSessionId === s.id;
+              const label = jobLabel(s);
+              return (
+                <li key={s.id} className="group relative">
+                  {p.renamingId === s.id ? (
+                    <input
+                      ref={p.renameInputRef}
+                      aria-label="Session name"
+                      className="m-1 h-9 w-[calc(100%-0.5rem)] rounded-md bg-side-active px-3 text-sm text-side-ink"
+                      value={p.renameValue}
+                      onChange={e => p.setRenameValue(e.target.value)}
+                      onBlur={p.commitRename}
+                      onKeyDown={e => e.key === "Enter" && p.commitRename()}
+                    />
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => p.loadSession(s.id)}
+                      aria-current={active ? "true" : undefined}
+                      className={cn("flex w-full flex-col rounded-md px-3 py-2 pr-16 text-left hover:bg-side-active", active && "bg-side-active")}
+                    >
+                      <span className="truncate text-sm font-medium">{s.title}</span>
+                      <span className="flex items-center gap-1.5 text-xs text-side-mute">
+                        {label && <span className={cn("size-1.5 rounded-full", label === "Failed" ? "bg-bad" : label === "Stopped" ? "bg-side-mute" : "working bg-hl")} aria-hidden />}
+                        {label ?? `${s.message_count} ${s.message_count === 1 ? "message" : "messages"}`}
+                      </span>
+                    </button>
+                  )}
+                  {p.renamingId !== s.id && (
+                    <div className="absolute right-1 top-1/2 flex -translate-y-1/2 gap-0.5 opacity-0 focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100">
+                      <button type="button" onClick={() => p.startRename(s)} aria-label={`Rename ${s.title}`} className="rounded p-1.5 text-side-mute hover:text-side-ink">
+                        <Pencil className="size-3.5" />
                       </button>
-                      <button onClick={e => deleteSession(s.id, e)} className="p-1.5 text-zinc-600 hover:text-red-500 transition-colors">
-                        <Trash2 className="w-3.5 h-3.5" />
+                      <button type="button" onClick={() => p.deleteSession(s.id)} aria-label={`Delete ${s.title}`} className="rounded p-1.5 text-side-mute hover:text-bad">
+                        <Trash2 className="size-3.5" />
                       </button>
                     </div>
-                </div>
-              )}
-            </div>
-          );
-        })}
-      </div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </nav>
 
-      {/* Footer */}
-      <div className="p-4 border-t border-[#27272a]">
+        <div className="mt-auto hidden border-t border-white/10 p-3 lg:block">
           <button
-            onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
-            className="w-full h-9 flex items-center justify-center rounded-lg hover:bg-[#18181b] text-muted-foreground hover:text-white transition-all group"
+            type="button"
+            onClick={() => p.setCollapsed(!collapsed)}
+            aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            className={cn("flex h-9 w-full items-center gap-2 rounded-md px-3 text-sm text-side-mute hover:bg-side-active hover:text-side-ink", collapsed && "justify-center px-0")}
           >
-            {sidebarCollapsed ? <ChevronRight className="w-4 h-4" /> : <div className="flex items-center gap-2">
-              <ChevronLeft className="w-4 h-4" />
-              <span className="text-[12px] font-medium">Collapse</span>
-            </div>}
+            {collapsed ? <PanelLeftOpen className="size-4" /> : <PanelLeftClose className="size-4" />}
+            {!collapsed && "Collapse"}
           </button>
-      </div>
-    </motion.aside>
+        </div>
+      </aside>
+    </>
   );
 }

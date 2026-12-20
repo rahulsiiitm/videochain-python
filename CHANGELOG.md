@@ -2,13 +2,23 @@
 
 All notable changes to VidChain are documented here.
 
-## [1.1.0.post1] - 2026-12-20
-
-Documentation-only release. The code is identical to 1.1.0; it exists so the project page on PyPI shows the new README.
+## [1.1.1] - 2026-12-20
 
 ### Changed
-- Rewrote the README: clearer introduction, quick start, grounded-answer example, architecture overview and a single real dashboard screenshot.
-- Moved reference material into `docs/` (command-line reference, Python SDK, REST API, configuration and troubleshooting) and documented previously undocumented options such as `vidchain-analyze --query` and `--ocr-lang`.
+- Redesigned the dashboard: cool-grey workspace with a dark video stage, light and dark themes (follows the system, switchable in Settings), Public Sans and Source Serif 4 typography, and a responsive layout with a mobile drawer and Footage / Conversation tabs.
+- New evidence timeline under the video: sensor activity bars, amber markers at the moments the current answer cites, click or arrow-key seeking, and a readout of what the sensors saw at the playhead.
+- Answers now show their evidence: clickable timestamp citations, a "backed by N moments" line (or "no supporting footage found"), a match-strength meter, cited frames, and "Show on timeline".
+- Analysis progress comes from the server-sent events stream and shows the active sensor and position in the video, with stop, resume and retry for failed or stopped analyses.
+- Start screen validates the file type, remembers recent files, and no longer leaves an empty session behind when the first analysis is rejected.
+- Rewrote the README (introduction, quick start, grounded-answer example, architecture overview) and moved reference material into `docs/` (command-line, Python SDK, REST API, configuration and troubleshooting). Added a downloads badge.
+
+### Fixed
+- The dashboard no longer assumes the API is on `localhost:8000`, so `vidchain-serve --port ...` works.
+- Fonts: the dashboard loaded Montserrat but styled with Inter; it now uses the fonts it ships.
+- Keyboard focus is visible everywhere, dialogs trap focus and close with Escape, and motion respects the reduced-motion setting.
+
+### Removed
+- Film-grain overlay and the delete confirmation countdown.
 
 ## [1.1.0] - 2026-12-17
 

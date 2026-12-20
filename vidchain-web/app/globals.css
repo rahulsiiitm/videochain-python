@@ -1,146 +1,217 @@
 @import "tailwindcss";
 
+/* Footage-review desk: cool grey desk, slate sidebar, dark video stage.
+   Highlighter amber is reserved for evidence and the primary action. */
 :root {
-  --background: #050505;
-  --foreground: #f0f0f0;
+  --desk: #eef0f3;
+  --sheet: #fafbfc;
+  --ink: #18212b;
+  --mute: #596575;
+  --line: #d9dee5;
+  --side: #1d2733;
+  --side-active: #2b3848;
+  --side-ink: #e8ecf1;
+  --side-mute: #a3afbd;
+  --hl: #f2c230;
+  --hl-ink: #2e2400;
+  --hl-soft: #fbefc4;
+  --ok: #1f7757;
+  --bad: #b3372f;
+  --bad-soft: #f8e1df;
+  --stage: #0d1117;
+  --stage-ink: #e8ecf1;
+}
 
-  /* Spider-Noir Monochrome Palette */
-  --accent: #ffffff; 
-  --accent-foreground: #000000;
-  
-  --surface: #0a0a0a;
-  --surface-hover: #141414;
-  --border: #1f1f1f;
-  --border-bright: #333333;
-  
-  --muted: #737373;
-  --muted-foreground: #525252;
+:root[data-theme="dark"] {
+  --desk: #12161c;
+  --sheet: #181d25;
+  --ink: #e8ecf1;
+  --mute: #9aa6b4;
+  --line: #2a323d;
+  --side: #0c0f14;
+  --side-active: #1b222c;
+  --side-ink: #e8ecf1;
+  --side-mute: #8d99a8;
+  --hl: #f2c230;
+  --hl-ink: #2e2400;
+  --hl-soft: #3a3010;
+  --ok: #4cc38f;
+  --bad: #f0776e;
+  --bad-soft: #3b1f1d;
+  --stage: #05070a;
+  --stage-ink: #e8ecf1;
 }
 
 @theme {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --color-accent: var(--accent);
-  --color-surface: var(--surface);
-  --color-surface-hover: var(--surface-hover);
-  --color-border: var(--border);
-  --color-muted: var(--muted);
-  --font-sans: 'Inter', ui-sans-serif, system-ui;
+  --color-desk: var(--desk);
+  --color-sheet: var(--sheet);
+  --color-ink: var(--ink);
+  --color-mute: var(--mute);
+  --color-line: var(--line);
+  --color-side: var(--side);
+  --color-side-active: var(--side-active);
+  --color-side-ink: var(--side-ink);
+  --color-side-mute: var(--side-mute);
+  --color-hl: var(--hl);
+  --color-hl-ink: var(--hl-ink);
+  --color-hl-soft: var(--hl-soft);
+  --color-ok: var(--ok);
+  --color-bad: var(--bad);
+  --color-bad-soft: var(--bad-soft);
+  --color-stage: var(--stage);
+  --color-stage-ink: var(--stage-ink);
+  --font-sans: var(--font-public), ui-sans-serif, system-ui, sans-serif;
+  --font-serif: var(--font-source), Georgia, "Times New Roman", serif;
+}
+
+html,
+body {
+  height: 100%;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: 'Inter', sans-serif;
+  background: var(--desk);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.5;
   overflow: hidden;
   -webkit-font-smoothing: antialiased;
-  position: relative;
 }
 
-/* Noir Film Grain Effect - Dynamic */
-/* We apply it to the main container in page.tsx */
-.noir-grain::before {
-  content: "";
-  position: fixed;
-  inset: 0;
-  width: 100vw;
-  height: 100vh;
-  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noiseFilter'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.65' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noiseFilter)'/%3E%3C/svg%3E");
-  opacity: 0.06; /* Boosted for visibility */
-  pointer-events: none;
-  z-index: 9999;
-  mix-blend-mode: overlay;
+.tnum {
+  font-variant-numeric: tabular-nums;
 }
 
-/* High Contrast Noir Components */
-.panel {
-  background: #080808;
-  border: 1px solid var(--border);
+/* Visible keyboard focus everywhere */
+:focus-visible {
+  outline: 2px solid var(--hl);
+  outline-offset: 2px;
   border-radius: 4px;
-  box-shadow: 0 10px 40px -15px rgba(0, 0, 0, 1);
+}
+.on-dark :focus-visible,
+aside :focus-visible {
+  outline-color: var(--hl);
 }
 
-.panel-hover {
-  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+button,
+[role="button"],
+[role="slider"] {
+  cursor: pointer;
 }
-.panel-hover:hover {
-  background: var(--surface-hover);
-  border-color: var(--accent-muted);
+button:disabled {
+  cursor: not-allowed;
 }
 
+@layer components {
+/* Buttons */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  transition: background-color 0.15s, border-color 0.15s, opacity 0.15s;
+  white-space: nowrap;
+}
 .btn-primary {
-  background: var(--accent);
-  color: var(--accent-foreground);
-  padding: 8px 16px;
-  border-radius: 4px;
-  font-size: 12px;
-  font-weight: 800;
-  text-transform: uppercase;
-  letter-spacing: 0.1em;
-  transition: all 0.2s;
+  background: var(--hl);
+  color: var(--hl-ink);
 }
-.btn-primary:hover {
-  background: #e5e5e5;
-  transform: translateY(-1px);
+.btn-primary:hover:not(:disabled) {
+  filter: brightness(0.95);
+}
+.btn-primary:disabled {
+  opacity: 0.45;
+}
+.btn-quiet {
+  border: 1px solid var(--line);
+  color: var(--ink);
+  background: transparent;
+}
+.btn-quiet:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+}
+.btn-danger {
+  background: var(--bad);
+  color: #fff;
+}
+.btn-danger:hover:not(:disabled) {
+  filter: brightness(0.92);
 }
 
-.btn-secondary {
-  background: transparent;
-  border: 1px solid var(--border);
-  color: var(--foreground);
-  padding: 8px 16px;
+.field {
+  width: 100%;
+  height: 40px;
+  padding: 0 12px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--sheet);
+  color: var(--ink);
+  font-size: 14px;
+}
+.field::placeholder {
+  color: color-mix(in srgb, var(--mute) 80%, transparent);
+}
+.field:focus-visible {
+  outline-offset: 0;
+  border-color: var(--hl);
+}
+
+/* Evidence citation chip */
+.cite {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 7px;
+  height: 22px;
   border-radius: 4px;
+  background: var(--hl-soft);
+  color: var(--ink);
   font-size: 12px;
   font-weight: 600;
-  transition: all 0.2s;
+  font-variant-numeric: tabular-nums;
+  border: 1px solid color-mix(in srgb, var(--hl) 60%, transparent);
+  transition: background-color 0.15s;
 }
-.btn-secondary:hover {
-  background: var(--surface-hover);
-  border-color: var(--muted);
+.cite:hover {
+  background: var(--hl);
+  color: var(--hl-ink);
 }
-
-/* Scrollbar - Noir Style */
-::-webkit-scrollbar {
-  width: 4px;
-}
-::-webkit-scrollbar-track {
-  background: #050505;
-}
-::-webkit-scrollbar-thumb {
-  background: #1a1a1a;
-  border-radius: 10px;
-}
-::-webkit-scrollbar-thumb:hover {
-  background: #222;
 }
 
-/* Animations */
-@keyframes noir-pulse {
-  0%, 100% { opacity: 0.3; }
+/* Scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
+
+/* Answer text reads like a report */
+.report p {
+  margin: 0 0 0.9em;
+}
+.report p:last-child {
+  margin-bottom: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}
+
+@keyframes working {
+  0%, 100% { opacity: 0.35; }
   50% { opacity: 1; }
 }
-.noir-pulse {
-  animation: noir-pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
-}
-
-.metric-pill {
-  @apply px-2 py-0.5 rounded text-[8px] font-bold uppercase tracking-widest bg-zinc-900 text-zinc-500 border border-zinc-800;
-}
-
-.custom-scrollbar {
-  scrollbar-width: thin;
-  scrollbar-color: #1a1a1a #050505;
-}
-
-/* Prose overrides for monochrome look */
-.prose h1, .prose h2, .prose h3, .prose strong {
-  color: white !important;
-}
-.prose p {
-  color: #a1a1aa !important;
-}
-.prose a {
-  color: white !important;
-  text-decoration: underline;
-  text-underline-offset: 4px;
+.working {
+  animation: working 1.4s ease-in-out infinite;
 }
