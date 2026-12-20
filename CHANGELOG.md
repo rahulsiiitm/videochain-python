@@ -2,6 +2,14 @@
 
 All notable changes to VidChain are documented here.
 
+## [1.1.0.post1] - 2026-12-20
+
+Documentation-only release. The code is identical to 1.1.0; it exists so the project page on PyPI shows the new README.
+
+### Changed
+- Rewrote the README: clearer introduction, quick start, grounded-answer example, architecture overview and a single real dashboard screenshot.
+- Moved reference material into `docs/` (command-line reference, Python SDK, REST API, configuration and troubleshooting) and documented previously undocumented options such as `vidchain-analyze --query` and `--ocr-lang`.
+
 ## [1.1.0] - 2026-12-17
 
 ### Added
