@@ -8,6 +8,7 @@ A local-first multimodal RAG framework that turns raw footage into a searchable,
 
 [![PyPI](https://img.shields.io/pypi/v/vidchain?style=flat-square&color=blue)](https://pypi.org/project/vidchain/)
 [![Python](https://img.shields.io/pypi/pyversions/vidchain?style=flat-square)](https://pypi.org/project/vidchain/)
+[![Downloads](https://static.pepy.tech/badge/vidchain)](https://pepy.tech/project/vidchain)
 [![CI](https://img.shields.io/github/actions/workflow/status/rahulsiiitm/videochain-python/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/rahulsiiitm/videochain-python/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-yellow?style=flat-square)](https://github.com/rahulsiiitm/videochain-python/blob/main/LICENSE)
 
