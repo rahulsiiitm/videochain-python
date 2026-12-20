@@ -2,294 +2,171 @@
 
 # VidChain
 
-**High-Fidelity Multimodal RAG Framework for Forensic Video Intelligence**
+**Ask your videos questions. Get answers with timestamps and proof.**
 
-![PyPI](https://img.shields.io/badge/PyPI-VidChain-blue?style=flat-square) ![Engine](https://img.shields.io/badge/Engine-IRIS-orange?style=flat-square) ![RAG](https://img.shields.io/badge/RAG-Multimodal-9cf?style=flat-square) ![Vector DB](https://img.shields.io/badge/Vector%20DB-ChromaDB-lightgrey?style=flat-square) ![Orchestration](https://img.shields.io/badge/Orchestration-LiteLLM-brightgreen?style=flat-square) ![Local First](https://img.shields.io/badge/Local%20First-Yes-success?style=flat-square)
+A local-first multimodal RAG framework that turns raw footage into a searchable, citable knowledge base. Runs on your machine by default, so your video never leaves it.
 
-![Python](https://img.shields.io/badge/Python-3.11+-blue?style=flat-square) ![CUDA](https://img.shields.io/badge/CUDA-12.1+-green?style=flat-square) [![Downloads](https://static.pepy.tech/badge/vidchain)](https://pepy.tech/project/vidchain) [![PyPI version](https://badge.fury.io/py/vidchain.svg)](https://pypi.org/project/VidChain/) ![License](https://img.shields.io/badge/License-MIT-yellow?style=flat-square) [![GitHub stars](https://img.shields.io/github/stars/rahulsiiitm/videochain-python?style=flat-square)](https://github.com/rahulsiiitm/videochain-python/stargazers)
-
-![VidChain Banner](https://raw.githubusercontent.com/rahulsiiitm/videochain-python/main/assets/image.png)
+[![PyPI](https://img.shields.io/pypi/v/vidchain?style=flat-square&color=blue)](https://pypi.org/project/vidchain/)
+[![Python](https://img.shields.io/pypi/pyversions/vidchain?style=flat-square)](https://pypi.org/project/vidchain/)
+[![CI](https://img.shields.io/github/actions/workflow/status/rahulsiiitm/videochain-python/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/rahulsiiitm/videochain-python/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-yellow?style=flat-square)](https://github.com/rahulsiiitm/videochain-python/blob/main/LICENSE)
 
 </div>
 
-VidChain is a local-first multimodal RAG framework powered by the **IRIS Engine** (Intelligent Retrieval & Insight System). It decomposes video into visual, auditory, OCR, and temporal signal streams and fuses them into a queryable intelligence layer, intended for forensic analysis, security auditing, and automated video summarization with on-device privacy by default.
-
 ---
 
-## Table of Contents
+## Why VidChain
 
-1. [Overview](#overview)
-2. [Features](#features)
-3. [Installation](#installation)
-4. [Configuration](#configuration)
-5. [Quick Start](#quick-start)
-6. [CLI Reference](#cli-reference)
-7. [SDK: Modular Sensor Matrix](#sdk-modular-sensor-matrix)
-8. [REST API](#rest-api)
-9. [Architecture](#architecture)
-10. [Troubleshooting](#troubleshooting)
-11. [Contributing](#contributing)
-12. [License](#license)
+Most video-QA tools caption a few frames and hope for the best. VidChain reads the whole video through several independent sensors, fuses them into one timeline, and makes every answer point back to the moments it came from.
 
----
+- **Answers you can verify.** Each response carries the timestamped evidence it used, a `grounded` flag, and a snapshot of the cited frame. If there is no supporting evidence, it says so instead of guessing.
+- **Many senses, one timeline.** Objects, tracking, speech, on-screen text, scene captions, camera motion and optional emotion or action cues are merged per moment.
+- **Knows who and when, across videos.** A temporal knowledge graph tracks entities within a video, and a global graph links them across everything you have ingested.
+- **Local by default.** Vision and reasoning run on-device through Ollama. Cloud models are an explicit opt-in via LiteLLM.
+- **Handles long footage.** Adaptive keyframing skips redundant frames, and a map-reduce summarizer condenses hours of video without hitting context limits.
 
-## Overview
+![The IRIS dashboard answering a question about an ingested video](https://raw.githubusercontent.com/rahulsiiitm/videochain-python/main/assets/iris_v09_chat.png)
 
-VidChain turns raw video into a queryable intelligence layer. Each ingested video is processed through a modular sensor pipeline (visual, audio, OCR, motion, behavioral), decomposed into an isolated Temporal Knowledge Graph, and fused with vector retrieval to produce grounded, timestamp-cited answers. Inference runs entirely on-device by default; cloud models are supported as an explicit opt-in, not a requirement.
+## Quick start
 
----
-
-## Features
-
-| Capability | Description |
-| :--- | :--- |
-| 4-Route Agentic Router | Classifies queries into Narrative Summarization, Local Forensic Search, Global Master Intelligence, and Conversational Dialogue |
-| Global Master Intelligence | Cross-video entity tracking via a macro-graph, enabling pattern recognition across isolated sessions |
-| Temporal Persistence | Chronological reasoning that bridges frame gaps and maintains state continuity between sensor logs |
-| Recursive Map-Reduce Summarizer | Collapses hours of video into coherent reports without hitting LLM context limits |
-| Neural Concurrency Locking | Prevents state corruption during simultaneous ingestion and query operations |
-| Local-First Execution | Vision (Moondream) and reasoning (Llama 3 via Ollama) run on-device by default; no data leaves the machine unless a cloud model is explicitly configured |
-
----
-
-## Installation
-
-### Prerequisites
-
-| Requirement | Version |
-| :--- | :--- |
-| Python | 3.11+ |
-| CUDA | 12.1+ |
-| [Ollama](https://ollama.com) | Latest (running) |
-| Node.js | v18+ (for web portal) |
-
-### Option A — Install from PyPI (recommended)
+**1. Install** (a GPU build of PyTorch is recommended; CPU works but is slow):
 
 ```bash
 pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu121
-pip install "vidchain[full]"   # or pick extras: vision, audio, ocr, emotion, server, studio, clip
+pip install "vidchain[full]"
 ```
 
-### Option B — Install from source (for development)
+**2. Pull the default local models** with [Ollama](https://ollama.com):
 
 ```bash
-pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu121
-git clone https://github.com/rahulsiiitm/videochain-python
-cd videochain-python
-pip install -e .
+ollama pull moondream   # vision-language model
+ollama pull llama3      # reasoning model
 ```
 
-### Model weights (required either way)
+**3. Check your setup:**
 
 ```bash
-ollama pull moondream   # Vision Language Model
-ollama pull llama3      # Language Model for reasoning & routing
+vidchain-doctor --profile full
 ```
 
-> **CPU Fallback:** If no CUDA device is detected, VidChain automatically degrades to CPU mode — no code changes required.
-
----
-
-## Configuration
-
-| Variable | Required | Description |
-| :--- | :--- | :--- |
-| `GEMINI_API_KEY` | Only if using a Gemini model via `--llm gemini/...` | API key for Google's Gemini models, used through LiteLLM |
-| `db_path` (constructor arg, not env var) | Yes | Local directory where ChromaDB vectors and Temporal Knowledge Graphs are stored |
-
-No other environment variables are required for the default local-only configuration. Any LiteLLM-compatible provider can be substituted for `--llm` or `--vlm`; check the [LiteLLM provider docs](https://docs.litellm.ai/docs/providers) for the corresponding key name if using a provider other than Gemini or Ollama.
-
----
-
-## Quick Start
+**4. Use it from Python:**
 
 ```python
 from vidchain import VidChain
 
-vc = VidChain(db_path="./forensic_vault")
+vc = VidChain(db_path="./vault")                    # persistent storage
+video_id = vc.ingest("interview.mp4")               # run the sensor pipeline and index it
 
-# Ingest video (runs full default pipeline)
-video_id = vc.ingest(video_source="interview_01.mp4")
-
-# Query
-response = vc.ask("What is the main topic of discussion?", video_id=video_id)
-print(response)
-
-# Summarize
-summary = vc.summarize_video(video_id=video_id, mode="concise")
-print(summary)
+print(vc.ask("What is the main topic?", video_id=video_id))
+print(vc.summarize_video(video_id, mode="concise"))
 ```
 
----
-
-## CLI Reference
-
-### `vidchain-serve`
-
-Launches the FastAPI backend and Next.js dashboard.
+**Or launch the dashboard:**
 
 ```bash
-vidchain-serve
+vidchain-serve        # opens http://localhost:8000
 ```
 
-- API available at `http://localhost:8000`
-- Dashboard opens at `http://localhost:8000`
+## Grounded answers
 
-### `vidchain-analyze`
-
-Headless video ingestion from the terminal.
-
-```bash
-vidchain-analyze path/to/video.mp4 --vlm moondream
-```
-
-| Flag | Description |
-| :--- | :--- |
-| `--vlm <model>` | Vision model to use (default: `moondream`, local) |
-| `--llm <model>` | Reasoning model to use (default: `ollama/llama3`, local) |
-| `--fast` | Replaces VLM with YOLO for high-speed detection (ideal for long CCTV footage) |
-| `--emotion` | Injects DeepFace emotion analysis node |
-| `--action` | Injects MobileNetV3 action classification node |
-
-**Model substitution:** VidChain uses LiteLLM, so any compatible model can be swapped in, including cloud models if higher reasoning quality is preferred over on-device execution:
-
-```bash
-# Local (default)
-vidchain-analyze video.mp4 --llm "ollama/llama3"
-
-# Cloud (opt-in, requires API key export)
-export GEMINI_API_KEY="your_api_key"
-vidchain-analyze video.mp4 --llm "gemini/gemini-2.5-flash"
-
-# Custom VLM
-vidchain-analyze video.mp4 --vlm "llava:7b"
-```
-
-### `vidchain-doctor`
-
-Checks that the environment can run VidChain and prints the exact `pip install` fix for anything missing.
-
-```bash
-vidchain-doctor --profile local        # core | local | server | full
-vidchain-doctor --profile full --json  # machine-readable output
-```
-
-### `vidchain-eval`
-
-Scores grounded answers against a JSON benchmark (timestamp recall, evidence precision, term recall, latency).
-
-```bash
-vidchain-eval cases.json --db-path ./forensic_vault --output report.json
-vidchain-eval cases.json --predictions predictions.json
-```
-
----
-
-## SDK: Modular Sensor Matrix
-
-VidChain uses a LangChain-inspired composable pipeline. Each `Node` handles one sensing modality; chains are assembled per use case.
-
-### Available Nodes
-
-| Node | Modality | Description |
-| :--- | :--- | :--- |
-| `AdaptiveKeyframeNode` | Logic | Gaussian-differential sampling — drops redundant frames to reduce compute load |
-| `LlavaNode` | Visual | Scene semantics, descriptive captions, and situational context |
-| `YoloNode` | Visual | High-speed discrete object detection (lightweight fallback for `LlavaNode`) |
-| `WhisperNode` | Audio | Speech transcription and acoustic anomaly detection (e.g., shouts) |
-| `OcrNode` | Text | Digital trace extraction — license plates, screens, documents |
-| `TrackerNode` | Motion | Persistent object tracking (IoU) and camera motion estimation (Optical Flow) |
-| `EmotionNode` | Behavioral | Facial sentiment analysis |
-| `ActionNode` | Behavioral | Human activity classification via MobileNetV3 |
-
-### Custom Pipeline Example
+Pass `return_raw=True` to get the answer together with its evidence:
 
 ```python
-from vidchain import VidChain
+result = vc.ask("Who enters the room?", video_id=video_id, return_raw=True)
+
+result["answer"]      # the reply
+result["grounded"]    # True when evidence backs it
+result["confidence"]  # retrieval-quality indicator (0-95), not a truth probability
+result["evidence"]    # [{"text": "[12.0s] ...", "timestamp": 12.0, "video_id": "...",
+                      #   "modalities": ["visual", "audio"], "relevance": 0.81}, ...]
+result["snapshots"]   # base64 frames taken at the cited timestamps
+```
+
+You can measure answer quality on your own footage with `vidchain-eval`: it scores timestamp recall, evidence precision and term recall against a benchmark you write.
+
+## How it works
+
+```
+                  +--> YOLO + tracker --+
+ video --> keyframe filter --> Whisper -+--> fused timeline
+                  +--> VLM caption -----+         |
+                  +--> OCR --------------+        |
+                                                  v
+                          +-----------------------+---------------------+
+                          v                                             v
+                 ChromaDB vector index                      temporal knowledge graph
+                                                         (per video + global master)
+                          |                                             |
+ question --> intent router --> retrieve --> rerank --> graph facts --> LLM
+                                                                         |
+                                                                         v
+                                         answer + timestamped evidence + frame snapshots
+```
+
+A router first decides whether a question is a summary, a search within one video, a search across all videos, or plain conversation, and handles each differently.
+
+## Sensors
+
+Each sensor is a composable `Node`. The default pipeline uses the first six, and you can build your own chain.
+
+| Node | What it adds |
+| :--- | :--- |
+| `AdaptiveKeyframeNode` | Drops near-identical frames to save compute |
+| `YoloNode` | Object detection |
+| `TrackerNode` | Persistent object IDs and camera motion |
+| `WhisperNode` | Speech transcription |
+| `LlavaNode` | Scene captions from a vision-language model |
+| `OcrNode` | On-screen text such as plates, screens and documents |
+| `EmotionNode`, `ActionNode` | Optional behavioral cues |
+
+```python
 from vidchain.pipeline import VideoChain
-from vidchain.nodes import AdaptiveKeyframeNode, LlavaNode, OcrNode, TrackerNode, YoloNode
+from vidchain.nodes import AdaptiveKeyframeNode, YoloNode, TrackerNode, OcrNode
 
-vc = VidChain(db_path="./forensic_vault")
-
-surveillance_chain = VideoChain(nodes=[
-    AdaptiveKeyframeNode(change_threshold=1.5),  # High sensitivity
-    YoloNode(),                                  # Structured detections
-    TrackerNode(),
-    LlavaNode(model_name="moondream"),           # Semantic scene description
-    OcrNode(),
-])
-
-video_id = vc.ingest(
-    video_source="gate_camera_04.mp4",
-    chain=surveillance_chain
-)
-
-response = vc.ask(
-    "Were there any vehicles with visible license plates after 14:00?",
-    video_id=video_id
-)
-print(response)
+chain = VideoChain(nodes=[AdaptiveKeyframeNode(), YoloNode(), TrackerNode(), OcrNode()])
+video_id = vc.ingest("gate_camera.mp4", chain=chain)
 ```
 
----
+## Command-line tools
 
-## REST API
+| Command | Purpose |
+| :--- | :--- |
+| `vidchain-serve` | API server and web dashboard |
+| `vidchain-analyze` | Ingest a video and optionally ask one question from the terminal |
+| `vidchain-doctor` | Check dependencies, GPU, storage and local models |
+| `vidchain-eval` | Score grounded answers against a benchmark |
+| `vidchain-studio` | Native desktop app (`vidchain[studio]`) |
+| `vidchain-train` | Train the optional vision classifier |
 
-Exposed when running `vidchain-serve`.
+## Install only what you need
 
-| Method | Endpoint | Description |
-| :--- | :--- | :--- |
-| `GET` | `/api/health` | System status and list of ingested video IDs |
-| `POST` | `/api/sessions` | Create a new isolated neural session |
-| `POST` | `/api/ingest` | Submit a video file path for background processing |
-| `POST` | `/api/query` | Run a natural language query through the Agentic Router |
-| `GET` | `/api/sessions/{id}/status` | Current job state and hardware telemetry |
-| `GET` | `/api/sessions/{id}/events` | Server-Sent Events stream of job state changes |
-| `POST` | `/api/sessions/{id}/resume` | Retry a failed or interrupted ingestion |
-| `POST` | `/api/sessions/{id}/interrupt` | Cancel the running job |
-| `GET` | `/api/knowledge/{video_id}` | Stored timeline and metadata for a video |
-| `GET` | `/api/media-stream` | Serve a registered session video for frontend playback |
+The core install is small. Add the sensors you want:
 
----
+```bash
+pip install vidchain                  # SDK, retrieval, knowledge graph
+pip install "vidchain[vision]"        # YOLO, tracking, Ollama VLM
+pip install "vidchain[audio]"         # Whisper transcription
+pip install "vidchain[ocr]"           # EasyOCR
+pip install "vidchain[server]"        # API + dashboard
+pip install "vidchain[full]"          # everything
+```
 
-## Architecture
+Other extras: `emotion`, `studio`, `clip`. The default ingestion pipeline needs `vision`, `audio` and `ocr`.
 
-### Isolated GraphRAG
+## Documentation
 
-Each ingested video generates a dedicated Temporal Knowledge Graph (`.pkl`). The RAG engine retrieves semantically relevant chunks from ChromaDB and fuses them with structured graph data (co-occurrences, tracking IDs, timestamps). Memory boundaries are strictly enforced — no cross-video context bleed.
-
-### The Neural Lens
-
-Every query response is paired with a Base64-encoded visual snapshot extracted directly from the referenced timestamp, providing visual grounding for AI-generated claims.
-
----
-
-## Troubleshooting
-
-| Symptom | Likely Cause | Fix |
-| :--- | :--- | :--- |
-| `vidchain-serve` fails to start | Ollama not running | Start Ollama before launching VidChain (`ollama serve`) |
-| Ingestion runs but very slowly | No CUDA device detected, running on CPU fallback | Confirm `nvidia-smi` shows a GPU; reinstall the CUDA-enabled Torch build from [Installation](#installation) |
-| `--llm gemini/...` fails with an auth error | `GEMINI_API_KEY` not exported | `export GEMINI_API_KEY="your_api_key"` before running the command |
-| Dashboard loads but shows no videos | Wrong `db_path` between ingest and query calls | Ensure `VidChain(db_path=...)` points to the same directory across sessions |
-
----
+- [Command-line reference](https://github.com/rahulsiiitm/videochain-python/blob/main/docs/cli.md)
+- [Python SDK](https://github.com/rahulsiiitm/videochain-python/blob/main/docs/sdk.md)
+- [REST API](https://github.com/rahulsiiitm/videochain-python/blob/main/docs/rest-api.md)
+- [Configuration and troubleshooting](https://github.com/rahulsiiitm/videochain-python/blob/main/docs/configuration.md)
+- [Changelog](https://github.com/rahulsiiitm/videochain-python/blob/main/CHANGELOG.md)
 
 ## Contributing
 
-Issues and pull requests are welcome via [GitHub Issues](https://github.com/rahulsiiitm/videochain-python/issues). For substantial changes, open an issue first to discuss scope before submitting a PR.
-
----
+Issues and pull requests are welcome on [GitHub](https://github.com/rahulsiiitm/videochain-python/issues). For larger changes, please open an issue first to discuss the scope.
 
 ## License
 
-MIT — See [LICENSE](LICENSE) for details.
+MIT. See [LICENSE](https://github.com/rahulsiiitm/videochain-python/blob/main/LICENSE).
 
-**Author:** Rahul Sharma — IIIT Manipur
-[Portfolio](https://rahul.aishtrex.com) · [GitHub](https://github.com/rahulsiiitm)
-
-<div align="center">
-
-*Star this repo if you find it useful — it helps the IRIS Engine grow.*
-
-</div>
+Built by [Rahul Sharma](https://github.com/rahulsiiitm), IIIT Manipur.
