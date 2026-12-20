@@ -26,8 +26,6 @@ Most video-QA tools caption a few frames and hope for the best. VidChain reads t
 - **Local by default.** Vision and reasoning run on-device through Ollama. Cloud models are an explicit opt-in via LiteLLM.
 - **Handles long footage.** Adaptive keyframing skips redundant frames, and a map-reduce summarizer condenses hours of video without hitting context limits.
 
-![The IRIS dashboard answering a question about an ingested video](https://raw.githubusercontent.com/rahulsiiitm/videochain-python/main/assets/iris_v09_chat.png)
-
 ## Quick start
 
 **1. Install** (a GPU build of PyTorch is recommended; CPU works but is slow):

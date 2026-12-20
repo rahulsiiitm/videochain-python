@@ -1,672 +1,612 @@
 "use client";
 
-import React, { useState, useEffect, useRef, useCallback } from "react";
-import { Send, Activity, Shield, Crosshair, FileText, Plus, Search, Play, Clock, CheckCircle2, User, AlertTriangle } from "lucide-react";
-import { motion, AnimatePresence } from "framer-motion";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { Send } from "lucide-react";
+import { AnimatePresence, MotionConfig, motion } from "framer-motion";
 
 import { Sidebar } from "./components/Sidebar";
-import { IngestBar } from "./components/IngestBar";
+import { TopBar } from "./components/TopBar";
+import { Footage } from "./components/Footage";
 import { ChatCanvas } from "./components/ChatCanvas";
-import { TelemetryPanel } from "./components/TelemetryPanel";
-import { cn } from "./components/utils";
+import { StartPanel } from "./components/StartPanel";
+import { ProgressPanel } from "./components/ProgressPanel";
+import { Dialog } from "./components/Dialog";
+import { cn, eventTime } from "./components/utils";
+import { api } from "./lib/api";
+import type { Evidence, Hardware, Job, LogEntry, Message, Phase, Session, TimelineEvent } from "./lib/types";
 
-const API_BASE = "http://localhost:8000";
+type ThemeChoice = "system" | "light" | "dark";
 
-type Sender = "user" | "iris" | "system";
-type Message = { id: string; sender: Sender; text: string; timestamp: string; video_id?: string | null; confidence?: number; telemetry?: any; };
-type Session = { id: string; title: string; video_id?: string | null; message_count: number; };
-type SessionState = "no_session" | "awaiting_video" | "ingesting" | "ready";
-type Log = { id: string; text: string; type: "info" | "success" | "error" | "warn"; timestamp: string; };
-
+const RUNNING = ["queued", "running", "cancelling"];
 const timeStr = () => new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-const monoTime = () => new Date().toLocaleTimeString([], { hour12: false });
+const clockStr = () => new Date().toLocaleTimeString([], { hour12: false });
 
-export default function VidChainDashboard() {
+function phaseFrom(videoId: string | null | undefined, job?: Job | null): Phase {
+  if (!videoId) return "start";
+  if (job?.kind === "ingest" && RUNNING.includes(job.state)) return "ingesting";
+  if (job?.kind === "ingest" && ["failed", "interrupted"].includes(job.state)) return "stopped";
+  return "ready";
+}
+
+function latestEvidenceTimes(messages: Message[]): number[] {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m.sender === "iris" && m.evidence && m.evidence.length > 0) return m.evidence.map(e => e.timestamp);
+  }
+  return [];
+}
+
+function readStored<T>(key: string, fallback: T, parse: (raw: string) => T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw === null ? fallback : parse(raw);
+  } catch {
+    return fallback;
+  }
+}
+
+export default function Dashboard() {
   const [mounted, setMounted] = useState(false);
   const [sessions, setSessions] = useState<Session[]>([]);
-  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
-  const [sessionState, setSessionState] = useState<SessionState>("no_session");
+  const [activeId, setActiveId] = useState<string | null>(null); // null: nothing open, "new": unsaved session
+  const [phase, setPhase] = useState<Phase>("start");
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [job, setJob] = useState<Job | null>(null);
+  const [liveStatus, setLiveStatus] = useState("Idle");
+  const [cancelling, setCancelling] = useState(false);
+  const [videoPath, setVideoPath] = useState<string | null>(null);
+  const [events, setEvents] = useState<TimelineEvent[]>([]);
+  const [evidenceTimes, setEvidenceTimes] = useState<number[]>([]);
+  const [hardware, setHardware] = useState<Hardware>({ cpu: 0, gpu: 0, vram: 0 });
+  const [logs, setLogs] = useState<LogEntry[]>([]);
+  const [serverOnline, setServerOnline] = useState(false);
+  const [isQuerying, setIsQuerying] = useState(false);
+  const [query, setQuery] = useState("");
+
+  const [formTitle, setFormTitle] = useState("");
+  const [formVideo, setFormVideo] = useState("");
+  const [startBusy, setStartBusy] = useState(false);
+  const [startError, setStartError] = useState<string | null>(null);
+  const [recentPaths, setRecentPaths] = useState<string[]>([]);
+
+  const [theme, setTheme] = useState<ThemeChoice>("system");
+  const [autoScroll, setAutoScroll] = useState(true);
+  const [collapsed, setCollapsed] = useState(false);
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<Session | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
+  const [tab, setTab] = useState<"footage" | "chat">("footage");
+  const [toasts, setToasts] = useState<{ id: string; text: string }[]>([]);
 
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [telemetryOpen, setTelemetryOpen] = useState(false);
-
-  // Settings State
-  const [grainEnabled, setGrainEnabled] = useState(true);
-  const [autoScrollEnabled, setAutoScrollEnabled] = useState(true);
-
-  const [messages, setMessages] = useState<Message[]>([]);
-  const [videoPath, setVideoPath] = useState("");
-  const [query, setQuery] = useState("");
-  const [serverOnline, setServerOnline] = useState(false);
-  const [isIngesting, setIsIngesting] = useState(false);
-  const [isQuerying, setIsQuerying] = useState(false);
-  const [logs, setLogs] = useState<Log[]>([]);
-  const [liveStatus, setLiveStatus] = useState("Idle");
-  const [hardwareStats, setHardwareStats] = useState({ cpu: 0, gpu: 0, vram: 0 });
-  const [activeVideoPath, setActiveVideoPath] = useState<string | null>(null);
-  const [sessionTitle, setSessionTitle] = useState("");
-  const [activeMetadata, setActiveMetadata] = useState<any[]>([]);
-  const [videoPlaying, setVideoPlaying] = useState(false);
-  const [videoDuration, setVideoDuration] = useState(0);
-  const [videoCurrentTime, setVideoCurrentTime] = useState(0);
-  const [notifications, setNotifications] = useState<{ id: string; msg: string }[]>([]);
+  const [playing, setPlaying] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const queryInputRef = useRef<HTMLInputElement>(null);
-  const renameInputRef = useRef<HTMLInputElement>(null);
   const logsEndRef = useRef<HTMLDivElement>(null);
-  const ingestPollRef = useRef<NodeJS.Timeout | null>(null);
-  
-  // Deletion Safety State
-  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
-  const [deleteConfirmTimer, setDeleteConfirmTimer] = useState(0);
-  const [sessionToDelete, setSessionToDelete] = useState<any>(null);
+  const queryRef = useRef<HTMLInputElement>(null);
+  const renameRef = useRef<HTMLInputElement>(null);
+  const phaseRef = useRef<Phase>("start");
+  const messageCountRef = useRef(0);
+  phaseRef.current = phase;
+  messageCountRef.current = messages.length;
 
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const activeSession = sessions.find(s => s.id === activeId) ?? null;
+  const realSessionId = activeId && activeId !== "new" ? activeId : null;
 
-  const activeSession = sessions.find(s => s.id === activeSessionId);
-
-  const addLog = useCallback((text: string, type: Log["type"] = "info") => {
-    setLogs(prev => [...prev.slice(-99), { id: Math.random().toString(36).slice(2), text, type, timestamp: monoTime() }]);
+  const addLog = useCallback((text: string, type: LogEntry["type"] = "info") => {
+    setLogs(prev => [...prev.slice(-99), { id: Math.random().toString(36).slice(2), text, type, time: clockStr() }]);
   }, []);
 
-  const pushNotification = (msg: string) => {
+  const toast = useCallback((text: string) => {
     const id = Math.random().toString(36).slice(2);
-    setNotifications(prev => [...prev.slice(-3), { id, msg }]);
-    setTimeout(() => setNotifications(prev => prev.filter(n => n.id !== id)), 3500);
-  };
+    setToasts(prev => [...prev.slice(-2), { id, text }]);
+    setTimeout(() => setToasts(prev => prev.filter(t => t.id !== id)), 3500);
+  }, []);
 
-  const checkHealth = async () => {
-    try { const res = await fetch(`${API_BASE}/api/health`); setServerOnline(res.ok); }
-    catch { setServerOnline(false); }
-  };
+  // ── Settings and theme ─────────────────────────────────────────────
+  const applyTheme = useCallback((choice: ThemeChoice) => {
+    const dark = choice === "dark" || (choice === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+    document.documentElement.dataset.theme = dark ? "dark" : "light";
+  }, []);
 
-  const fetchSessions = async () => {
+  useEffect(() => {
+    setTheme(readStored<ThemeChoice>("vidchain_theme", "system", r => (["light", "dark", "system"].includes(r) ? (r as ThemeChoice) : "system")));
+    setAutoScroll(readStored("vidchain_autoscroll", true, r => r === "true"));
+    setCollapsed(readStored("vidchain_collapsed", false, r => r === "true"));
+    setRecentPaths(readStored<string[]>("vidchain_recent_paths", [], r => JSON.parse(r)));
+    setMounted(true);
+  }, []);
+
+  useEffect(() => {
+    if (!mounted) return;
+    localStorage.setItem("vidchain_theme", theme);
+    applyTheme(theme);
+    if (theme !== "system") return;
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const listener = () => applyTheme("system");
+    media.addEventListener("change", listener);
+    return () => media.removeEventListener("change", listener);
+  }, [theme, mounted, applyTheme]);
+
+  useEffect(() => { if (mounted) localStorage.setItem("vidchain_autoscroll", String(autoScroll)); }, [autoScroll, mounted]);
+  useEffect(() => { if (mounted) localStorage.setItem("vidchain_collapsed", String(collapsed)); }, [collapsed, mounted]);
+
+  // ── Loading ────────────────────────────────────────────────────────
+  const fetchEvents = useCallback(async (videoId: string) => {
     try {
-      const res = await fetch(`${API_BASE}/api/sessions`);
-      if (res.ok) { 
-        const data = await res.json(); 
-        const sessionList = data.sessions ?? [];
-        setSessions(sessionList); 
-        
-        // Restore last session on first load
-        if (!activeSessionId) {
-          const savedSessionId = localStorage.getItem("iris_active_session");
-          if (savedSessionId && sessionList.find((s: any) => s.id === savedSessionId)) {
-            loadSession(savedSessionId);
-          }
-        }
-      }
-    } catch { addLog("Uplink failed.", "error"); }
+      const res = await fetch(api(`/api/knowledge/${videoId}`));
+      if (!res.ok) { setEvents([]); return; }
+      const data = await res.json();
+      const timeline: TimelineEvent[] = Array.isArray(data.timeline) ? data.timeline : [];
+      setEvents([...timeline].sort((a, b) => eventTime(a) - eventTime(b)));
+    } catch {
+      setEvents([]);
+    }
+  }, []);
+
+  const resetVideo = () => {
+    setVideoPath(null); setEvents([]); setEvidenceTimes([]); setCurrentTime(0); setDuration(0); setPlaying(false);
   };
 
-  const startIngestPoll = useCallback((sessionId: string) => {
-    if (ingestPollRef.current) clearInterval(ingestPollRef.current);
-    ingestPollRef.current = setInterval(async () => {
-      try {
-        const res = await fetch(`${API_BASE}/api/sessions/${sessionId}/status`);
-        if (!res.ok) return;
-        const data = await res.json();
-        const status = data.status || "Idle";
-        setLiveStatus(status);
-        if (data.telemetry) setHardwareStats({ cpu: data.telemetry.cpu_score || 0, gpu: data.telemetry.gpu_score || 0, vram: data.telemetry.vram_score || 0 });
-        
-        if (status === "Interrupted") {
-          clearInterval(ingestPollRef.current!);
-          ingestPollRef.current = null;
-          setIsIngesting(false);
-          setSessionState("awaiting_video");
-          addLog("Operation cancelled.", "warn");
-          return;
-        }
-
-        if (status === "Idle" || status === "Error") {
-          clearInterval(ingestPollRef.current!);
-          ingestPollRef.current = null;
-          setIsIngesting(false);
-          const sRes = await fetch(`${API_BASE}/api/sessions/${sessionId}`);
-          if (sRes.ok) {
-            const sData = await sRes.json();
-            setMessages(sData.messages ?? []);
-            setSessions(prev => prev.map(s => s.id === sessionId ? { ...s, message_count: sData.messages?.length ?? 0 } : s));
-          }
-          setSessionState(status === "Error" ? "awaiting_video" : "ready");
-          if (status === "Idle") { pushNotification("Analysis Ready."); addLog("Ingest complete.", "success"); setTimeout(() => queryInputRef.current?.focus(), 200); }
-          else addLog("Ingest failed.", "error");
-        }
-      } catch {}
-    }, 1500);
-  }, [addLog]);
-
-  const loadSession = useCallback(async (sessionId: string) => {
-    if (ingestPollRef.current) clearInterval(ingestPollRef.current);
-    setActiveSessionId(sessionId);
-    localStorage.setItem("iris_active_session", sessionId);
-    setSidebarOpen(false);
+  const loadSession = useCallback(async (id: string) => {
+    setMobileOpen(false);
     try {
-      const res = await fetch(`${API_BASE}/api/sessions/${sessionId}`);
+      const res = await fetch(api(`/api/sessions/${id}`));
+      if (!res.ok) { addLog("That session could not be opened.", "error"); return; }
+      const data = await res.json();
+      const msgs: Message[] = data.messages ?? [];
+      setActiveId(id);
+      localStorage.setItem("vidchain_active_session", id);
+      setMessages(msgs);
+      setJob(data.job ?? null);
+      setCancelling(data.job?.state === "cancelling");
+      setIsQuerying(msgs.length > 0 && msgs[msgs.length - 1].sender === "user" && data.job?.kind === "query" && RUNNING.includes(data.job?.state));
+      setPhase(phaseFrom(data.video_id, data.job));
+      resetVideo();
+      setVideoPath(data.video_path ?? null);
+      setEvidenceTimes(latestEvidenceTimes(msgs));
+      setTab("footage");
+      if (data.video_id) void fetchEvents(data.video_id);
+    } catch {
+      addLog("Couldn't reach the server.", "error");
+    }
+  }, [addLog, fetchEvents]);
+
+  const fetchSessions = useCallback(async () => {
+    try {
+      const res = await fetch(api("/api/sessions"));
       if (!res.ok) return;
       const data = await res.json();
-      const sessionMessages = data.messages ?? [];
-      setMessages(sessionMessages);
-      
-      // Resume-on-Reload logic
-      if (sessionMessages.length > 0) {
-        const lastMsg = sessionMessages[sessionMessages.length - 1];
-        if (lastMsg.sender === "user") {
-          setIsQuerying(true); // User instruction found, but no response yet
-          addLog("Resuming background task...", "info");
-        } else {
+      const list: Session[] = data.sessions ?? [];
+      setSessions(list);
+      return list;
+    } catch {
+      return undefined;
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!mounted) return;
+    (async () => {
+      const list = await fetchSessions();
+      const saved = localStorage.getItem("vidchain_active_session");
+      if (list && saved && list.some(s => s.id === saved)) await loadSession(saved);
+    })();
+    // Restore once after mount.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mounted]);
+
+  // ── Server health and hardware ─────────────────────────────────────
+  useEffect(() => {
+    if (!mounted) return;
+    const check = async () => {
+      try { const res = await fetch(api("/api/health")); setServerOnline(res.ok); } catch { setServerOnline(false); }
+    };
+    void check();
+    const i = setInterval(check, 5000);
+    return () => clearInterval(i);
+  }, [mounted]);
+
+  useEffect(() => {
+    if (!realSessionId) return;
+    const pulse = async () => {
+      try {
+        const res = await fetch(api(`/api/sessions/${realSessionId}/status`));
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data.telemetry) setHardware({ cpu: data.telemetry.cpu_score || 0, gpu: data.telemetry.gpu_score || 0, vram: data.telemetry.vram_score || 0 });
+      } catch { /* the health check already reports an unreachable server */ }
+    };
+    void pulse();
+    const i = setInterval(pulse, 3000);
+    return () => clearInterval(i);
+  }, [realSessionId]);
+
+  // ── Job state over server-sent events ──────────────────────────────
+  const finishIngest = useCallback(async (id: string) => {
+    try {
+      const res = await fetch(api(`/api/sessions/${id}`));
+      if (!res.ok) return;
+      const data = await res.json();
+      const msgs: Message[] = data.messages ?? [];
+      setMessages(msgs);
+      setSessions(prev => prev.map(s => (s.id === id ? { ...s, message_count: msgs.length, video_id: data.video_id } : s)));
+      if (data.video_id) await fetchEvents(data.video_id);
+      setPhase("ready");
+      addLog("Analysis finished.", "success");
+      toast("Analysis finished. You can ask questions now.");
+      setTimeout(() => queryRef.current?.focus(), 150);
+    } catch {
+      addLog("The analysis finished but its results could not be loaded.", "error");
+    }
+  }, [addLog, fetchEvents, toast]);
+
+  useEffect(() => {
+    if (!realSessionId) return;
+    const source = new EventSource(api(`/api/sessions/${realSessionId}/events`));
+    source.onmessage = ev => {
+      let payload: { job?: Job; status?: string };
+      try { payload = JSON.parse(ev.data); } catch { return; }
+      const j = payload.job;
+      if (!j) return;
+      setJob(j);
+      setLiveStatus(payload.status ?? j.status ?? "Idle");
+      setSessions(prev => prev.map(s => (s.id === realSessionId ? { ...s, job: j } : s)));
+      if (j.kind !== "ingest") return;
+      const before = phaseRef.current;
+      if (RUNNING.includes(j.state)) {
+        setCancelling(j.state === "cancelling");
+        if (before !== "ingesting") setPhase("ingesting");
+      } else if (j.state === "completed" && before === "ingesting") {
+        void finishIngest(realSessionId);
+      } else if (["failed", "interrupted"].includes(j.state) && before === "ingesting") {
+        setCancelling(false);
+        setPhase("stopped");
+        addLog(j.state === "failed" ? "The analysis failed." : "The analysis was stopped.", j.state === "failed" ? "error" : "warn");
+      }
+    };
+    return () => source.close();
+  }, [realSessionId, finishIngest, addLog]);
+
+  // Catch an answer that finished while the page was closed or reloaded.
+  useEffect(() => {
+    if (!isQuerying || !realSessionId) return;
+    const i = setInterval(async () => {
+      try {
+        const res = await fetch(api(`/api/sessions/${realSessionId}`));
+        if (!res.ok) return;
+        const data = await res.json();
+        const msgs: Message[] = data.messages ?? [];
+        if (msgs.length > messageCountRef.current) {
+          setMessages(msgs);
+          setEvidenceTimes(latestEvidenceTimes(msgs));
           setIsQuerying(false);
         }
-      }
+      } catch { /* retry on the next tick */ }
+    }, 3000);
+    return () => clearInterval(i);
+  }, [isQuerying, realSessionId]);
 
-      if (data.video_id) {
-        setActiveVideoPath(data.video_path || data.video_id);
-        const sRes = await fetch(`${API_BASE}/api/sessions/${sessionId}/status`);
-        if (sRes.ok) {
-          const sData = await sRes.json();
-          const status = sData.status || "Idle";
-          setLiveStatus(status);
-          if (status === "Idle" || status === "Error" || status === "Interrupted") { setSessionState("ready"); setIsIngesting(false); }
-          else { setSessionState("ingesting"); setIsIngesting(true); startIngestPoll(sessionId); }
-        } else { setSessionState("ready"); }
-        const mRes = await fetch(`${API_BASE}/api/knowledge/${data.video_id}`);
-        if (mRes.ok) { const mData = await mRes.json(); setActiveMetadata(mData.timeline || []); }
-      } else {
-        setActiveVideoPath(null); setActiveMetadata([]); setSessionState("awaiting_video");
-      }
-    } catch { addLog("Failed to load session.", "error"); }
-  }, [addLog, startIngestPoll]);
-
-  const createNewSession = async () => {
-    if (ingestPollRef.current) clearInterval(ingestPollRef.current);
-    setActiveSessionId("pending_insight");
-    localStorage.removeItem("iris_active_session");
-    setMessages([]);
-    setActiveVideoPath(null);
-    setActiveMetadata([]);
-    setVideoPath("");
-    setSessionTitle("");
-    setIsIngesting(false);
-    setSessionState("awaiting_video");
-    setSidebarOpen(false);
-  };
-
-  const handleInterrupt = async () => {
-    if (!activeSessionId) return;
-    try {
-      addLog("Interrupting neural processes...", "warn");
-      await fetch(`${API_BASE}/api/sessions/${activeSessionId}/interrupt`, { method: "POST" });
-      setIsIngesting(false);
-      setIsQuerying(false);
-      pushNotification("Process Halted.");
-      if (sessionState === "ingesting") setSessionState("awaiting_video");
-    } catch { addLog("Failed to send kill signal.", "error"); }
-  };
-
-  const deleteSession = async (sessionId: string, e: React.MouseEvent) => {
-    e.stopPropagation();
-    const session = sessions.find(s => s.id === sessionId);
-    setSessionToDelete(session);
-    setDeleteModalOpen(true);
-    setDeleteConfirmTimer(3); // 3 second safety buffer
-  };
-
-  // Timer for deletion safety
-  useEffect(() => {
-    if (deleteConfirmTimer > 0) {
-      const t = setTimeout(() => setDeleteConfirmTimer(deleteConfirmTimer - 1), 1000);
-      return () => clearTimeout(t);
-    }
-  }, [deleteConfirmTimer]);
-
-  const confirmDelete = async () => {
-    if (!sessionToDelete || deleteConfirmTimer > 0) return;
-    const sessionId = sessionToDelete.id;
-    setDeleteModalOpen(false);
-    if (ingestPollRef.current && activeSessionId === sessionId) clearInterval(ingestPollRef.current);
-    try {
-      await fetch(`${API_BASE}/api/sessions/${sessionId}`, { method: "DELETE" });
-      setSessions(prev => prev.filter(s => s.id !== sessionId));
-      if (activeSessionId === sessionId) { 
-        setActiveSessionId(null); setMessages([]); setActiveVideoPath(null); 
-        setActiveMetadata([]); setSessionState("no_session"); setIsIngesting(false); 
-        localStorage.removeItem("iris_active_session");
-      }
-      pushNotification("Session Erased.");
-    } catch { addLog("Deletion failed.", "error"); }
-  };
-
-  const commitRename = async () => {
-    if (!renamingId) return;
-    try {
-      await fetch(`${API_BASE}/api/sessions/${renamingId}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: renameValue.trim() || "Untitled" }) });
-      setSessions(prev => prev.map(s => s.id === renamingId ? { ...s, title: renameValue.trim() || "Untitled" } : s));
-    } catch {}
-    setRenamingId(null);
+  // ── Actions ────────────────────────────────────────────────────────
+  const createNewSession = () => {
+    setActiveId("new");
+    localStorage.removeItem("vidchain_active_session");
+    setMessages([]); setJob(null); setPhase("start"); setIsQuerying(false); setCancelling(false);
+    setFormTitle(""); setFormVideo(""); setStartError(null);
+    resetVideo();
+    setMobileOpen(false);
   };
 
   const handleIngest = async () => {
-    if (!videoPath.trim() || isIngesting || !activeSessionId) return;
-    let sessionId = activeSessionId;
-    setIsIngesting(true);
-    setSessionState("ingesting");
-    addLog(`Loading: ${videoPath.split(/[/\\]/).pop()}`, "info");
+    const source = formVideo.trim().replace(/^"(.*)"$/, "$1");
+    if (!source || startBusy) return;
+    setStartBusy(true);
+    setStartError(null);
     try {
-      if (sessionId === "pending_insight") {
-        const sRes = await fetch(`${API_BASE}/api/sessions`, { 
-          method: "POST", headers: { "Content-Type": "application/json" }, 
-          body: JSON.stringify({ title: sessionTitle.trim() || "Untitled Session" }) 
+      let sessionId = realSessionId;
+      let createdHere = false;
+      if (!sessionId) {
+        const created = await fetch(api("/api/sessions"), {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ title: formTitle.trim() || "Untitled session" }),
         });
-        if (sRes.ok) {
-          const sData = await sRes.json();
-          sessionId = sData.id;
-          setActiveSessionId(sessionId);
-          localStorage.setItem("iris_active_session", sessionId);
-          setSessions(prev => [{ ...sData, message_count: 0 }, ...prev]);
-        } else { throw new Error("Session init failed"); }
+        if (!created.ok) throw new Error("The session could not be created.");
+        const data = await created.json();
+        sessionId = data.id as string;
+        createdHere = true;
+        setSessions(prev => [{ ...data, message_count: 0 }, ...prev]);
+        setActiveId(sessionId);
+        localStorage.setItem("vidchain_active_session", sessionId);
       }
-      const res = await fetch(`${API_BASE}/api/ingest`, { 
-        method: "POST", headers: { "Content-Type": "application/json" }, 
-        body: JSON.stringify({ video_source: videoPath, session_id: sessionId }) 
+      const res = await fetch(api("/api/ingest"), {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ video_source: source, session_id: sessionId }),
       });
-      const data = await res.json();
-      if (res.ok) {
-        setActiveVideoPath(data.video_path || videoPath);
-        setVideoPath("");
-        setSessions(prev => prev.map(s => s.id === sessionId ? { ...s, video_id: data.video_id } : s));
-        startIngestPoll(sessionId);
-      } else { addLog(data.detail || "Analysis rejected.", "error"); setIsIngesting(false); setSessionState("awaiting_video"); }
-    } catch (err) { addLog("Analysis failed.", "error"); setIsIngesting(false); setSessionState("awaiting_video"); }
-  };
-
-  const handleQuery = async (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    if (!query.trim() || isQuerying || !activeSessionId || sessionState !== "ready") return;
-    const userMsg = query; setQuery(""); setIsQuerying(true);
-    
-    // Optimistic UI update - though backend now saves it too
-    setMessages(prev => [...prev, { id: `u-${Date.now()}`, sender: "user", text: userMsg, timestamp: timeStr() }]);
-    
-    try {
-      const res = await fetch(`${API_BASE}/api/query`, { 
-        method: "POST", 
-        headers: { "Content-Type": "application/json" }, 
-        body: JSON.stringify({ query: userMsg, session_id: activeSessionId, video_id: activeSession?.video_id }) 
-      });
-      
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const reason = data.response ?? data.detail ?? "IRIS Neural Error";
-        addLog(`IRIS query failed: ${reason}`, "error");
-        setMessages(prev => [...prev, { id: `err-${Date.now()}`, sender: "iris", text: String(reason), timestamp: timeStr() }]);
+        setStartError(typeof data.detail === "string" ? data.detail : "VidChain could not start the analysis.");
+        if (createdHere && sessionId) {
+          // Don't leave an empty session behind when the very first analysis is rejected.
+          const orphan = sessionId;
+          void fetch(api(`/api/sessions/${orphan}`), { method: "DELETE" }).catch(() => undefined);
+          setSessions(prev => prev.filter(s => s.id !== orphan));
+          setActiveId("new");
+          localStorage.removeItem("vidchain_active_session");
+        }
         return;
       }
-      setMessages(prev => [...prev, { 
-        id: `b-${Date.now()}`, 
-        sender: "iris", 
-        text: data.response ?? "No response.", 
-        timestamp: timeStr(), 
-        confidence: data.confidence, 
-        telemetry: data.telemetry,
-        snapshots: data.snapshots
-      }]);
-      setSessions(prev => prev.map(s => s.id === activeSessionId ? { ...s, message_count: s.message_count + 2 } : s));
-    } catch (err) { 
-      addLog("IRIS Uplink Timeout: The segment analysis is taking longer than the browser allowed. Please check the terminal for progress or refresh in a minute.", "error"); 
-      setMessages(prev => [...prev, { 
-        id: `err-${Date.now()}`, 
-        sender: "iris", 
-        text: "My apologies—the neural analysis of this segment is taking quite a while and the uplink timed out. I am still working on it in the background! Please refresh in a moment to see my findings.", 
-        timestamp: timeStr() 
-      }]);
+      setVideoPath(data.video_path || source);
+      setSessions(prev => prev.map(s => (s.id === sessionId ? { ...s, video_id: data.video_id } : s)));
+      setFormVideo("");
+      const recent = [source, ...recentPaths.filter(p => p !== source)].slice(0, 5);
+      setRecentPaths(recent);
+      localStorage.setItem("vidchain_recent_paths", JSON.stringify(recent));
+      setLiveStatus("Starting…");
+      setPhase("ingesting");
+      addLog(`Analyzing ${source.split(/[/\\]/).pop()}`, "info");
+    } catch (err) {
+      setStartError(err instanceof Error && err.message ? err.message : "Couldn't reach the VidChain server.");
+    } finally {
+      setStartBusy(false);
     }
-    finally { setIsQuerying(false); setTimeout(() => queryInputRef.current?.focus(), 100); }
   };
 
-  const exportInsightReport = () => {
-    if (!activeSessionId) return;
-    const body = messages.map(m => `### ${m.sender.toUpperCase()} [${m.timestamp}]\n${m.text}`).join("\n\n");
-    const blob = new Blob([`# Video Insights\n\n${body}`], { type: "text/markdown" });
-    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `Insights_${activeSessionId.slice(0, 8)}.md`; a.click();
+  const handleStop = async () => {
+    if (!realSessionId) return;
+    setCancelling(true);
+    try {
+      await fetch(api(`/api/sessions/${realSessionId}/interrupt`), { method: "POST" });
+      addLog("Stop requested.", "warn");
+    } catch {
+      setCancelling(false);
+      toast("Couldn't reach the server to stop the analysis.");
+    }
   };
 
-  const jumpToContext = (ts: string) => {
-    if (!videoRef.current) return;
-    const match = ts.match(/\[([\d.]+)s\]/);
-    if (match) { videoRef.current.currentTime = parseFloat(match[1]); videoRef.current.play(); }
+  const handleResume = async () => {
+    if (!realSessionId) return;
+    try {
+      const res = await fetch(api(`/api/sessions/${realSessionId}/resume`), { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) { toast(typeof data.detail === "string" ? data.detail : "The analysis could not be resumed."); return; }
+      setLiveStatus("Resuming…");
+      setPhase("ingesting");
+    } catch {
+      toast("Couldn't reach the server.");
+    }
   };
 
-  const copyMessage = (t: string) => {
-    navigator.clipboard.writeText(t);
-    pushNotification("Copied to clipboard.");
+  const chooseAnother = () => {
+    setPhase("start");
+    setStartError(null);
   };
 
-  const startRename = (s: Session, e: React.MouseEvent) => {
-    e.stopPropagation();
-    setRenamingId(s.id);
-    setRenameValue(s.title);
+  const handleQuery = async (override?: string) => {
+    const text = (override ?? query).trim();
+    if (!text || isQuerying || phase !== "ready" || !realSessionId) return;
+    setQuery("");
+    setIsQuerying(true);
+    setMessages(prev => [...prev, { id: `u-${Date.now()}`, sender: "user", text, timestamp: timeStr() }]);
+    const reply = (m: Partial<Message> & { text: string }) =>
+      setMessages(prev => [...prev, { id: `i-${Date.now()}`, sender: "iris", timestamp: timeStr(), ...m }]);
+    try {
+      const res = await fetch(api("/api/query"), {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ query: text, session_id: realSessionId, video_id: activeSession?.video_id }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const reason = typeof data.response === "string" ? data.response : typeof data.detail === "string" ? data.detail : "The question could not be answered.";
+        addLog(`Question failed: ${data.detail ?? reason}`, "error");
+        reply({ text: reason });
+        return;
+      }
+      const evidence: Evidence[] = Array.isArray(data.evidence) ? data.evidence : [];
+      reply({ text: data.response ?? "", confidence: data.confidence, snapshots: data.snapshots, evidence, grounded: data.grounded });
+      setEvidenceTimes(evidence.map(e => e.timestamp));
+      setSessions(prev => prev.map(s => (s.id === realSessionId ? { ...s, message_count: s.message_count + 2 } : s)));
+    } catch {
+      addLog("The server did not answer in time.", "error");
+      reply({ text: "The server did not respond. Your question is saved, and the answer will appear here if it finishes." });
+    } finally {
+      setIsQuerying(false);
+      setTimeout(() => queryRef.current?.focus(), 100);
+    }
   };
 
-  // Auto-scroll Effects
-  useEffect(() => { if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight; }, [messages]);
-  useEffect(() => { if (autoScrollEnabled && logsEndRef.current) logsEndRef.current.scrollIntoView({ behavior: "smooth" }); }, [logs, autoScrollEnabled]);
-
-  // Load Settings
-  useEffect(() => {
-    const savedGrain = localStorage.getItem("iris_grain");
-    const savedScroll = localStorage.getItem("iris_autoscroll");
-    if (savedGrain !== null) setGrainEnabled(savedGrain === "true");
-    if (savedScroll !== null) setAutoScrollEnabled(savedScroll === "true");
+  const seek = useCallback((seconds: number) => {
+    const v = videoRef.current;
+    if (!v) return;
+    v.currentTime = seconds;
+    setCurrentTime(seconds);
+    if (window.innerWidth < 1024) setTab("footage");
+    void v.play().catch(() => undefined);
   }, []);
 
-  // Save Settings
-  useEffect(() => {
-    localStorage.setItem("iris_grain", String(grainEnabled));
-    localStorage.setItem("iris_autoscroll", String(autoScrollEnabled));
-  }, [grainEnabled, autoScrollEnabled]);
-
-  // Session Polling (Recovery Heartbeat)
-  useEffect(() => {
-    if (!activeSessionId || activeSessionId === "pending_insight") return;
-    const interval = setInterval(async () => {
-      try {
-        const res = await fetch(`${API_BASE}/api/sessions/${activeSessionId}`);
-        if (res.ok) {
-          const data = await res.json();
-          const newMessages = data.messages ?? [];
-          if (newMessages.length > messages.length) {
-            setMessages(newMessages);
-            if (isQuerying) setIsQuerying(false); // Clear thinking state if message arrived
-            setSessions(prev => prev.map(s => s.id === activeSessionId ? { ...s, message_count: newMessages.length } : s));
-          }
-        }
-      } catch {}
-    }, 3000);
-    return () => clearInterval(interval);
-  }, [activeSessionId, messages.length, isQuerying]);
-
-  useEffect(() => {
-    if (!activeSessionId || isIngesting) return;
-    const pulse = setInterval(async () => {
-      try {
-        const res = await fetch(`${API_BASE}/api/sessions/${activeSessionId}/status`);
-        if (res.ok) { const data = await res.json(); if (data.telemetry) setHardwareStats({ cpu: data.telemetry.cpu_score || 0, gpu: data.telemetry.gpu_score || 0, vram: data.telemetry.vram_score || 0 }); }
-      } catch {}
-    }, 3000);
-    return () => clearInterval(pulse);
-  }, [activeSessionId, isIngesting]);
-
-  useEffect(() => {
-    setMounted(true); fetchSessions(); checkHealth();
-    const i = setInterval(checkHealth, 5000);
-    return () => { clearInterval(i); if (ingestPollRef.current) clearInterval(ingestPollRef.current); };
-  }, []);
-
-  if (!mounted) return <div className="h-screen bg-background" />;
-
-  const telemetryProps = {
-    activeVideoPath, videoRef, videoPlaying, setVideoPlaying, videoCurrentTime, setVideoCurrentTime,
-    videoDuration, setVideoDuration, activeMetadata, liveStatus, logs, logsEndRef,
-    serverOnline, isIngesting, hardwareStats,
+  const confirmDelete = async () => {
+    const target = deleteTarget;
+    if (!target) return;
+    setDeleteTarget(null);
+    try {
+      const res = await fetch(api(`/api/sessions/${target.id}`), { method: "DELETE" });
+      if (!res.ok) throw new Error("failed");
+      setSessions(prev => prev.filter(s => s.id !== target.id));
+      if (activeId === target.id) {
+        setActiveId(null); setMessages([]); setJob(null); setPhase("start"); resetVideo();
+        localStorage.removeItem("vidchain_active_session");
+      }
+      toast("Session deleted.");
+    } catch {
+      toast("The session could not be deleted.");
+    }
   };
+
+  const commitRename = async () => {
+    const id = renamingId;
+    if (!id) return;
+    const title = renameValue.trim() || "Untitled session";
+    setRenamingId(null);
+    setSessions(prev => prev.map(s => (s.id === id ? { ...s, title } : s)));
+    try {
+      await fetch(api(`/api/sessions/${id}`), { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title }) });
+    } catch {
+      toast("The new name could not be saved.");
+    }
+  };
+
+  const exportNotes = () => {
+    const lines = messages.map(m => {
+      const who = m.sender === "user" ? "You" : m.sender === "iris" ? "VidChain" : "Note";
+      const evidence = (m.evidence ?? []).map(e => `- ${e.timestamp.toFixed(1)}s: ${e.text.replace(/^\[[\d.]+s\]\s*/, "")}`).join("\n");
+      return `### ${who} (${m.timestamp})\n${m.text}${evidence ? `\n\nEvidence:\n${evidence}` : ""}`;
+    });
+    const blob = new Blob([`# ${activeSession?.title ?? "Video notes"}\n\n${lines.join("\n\n")}\n`], { type: "text/markdown" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `${(activeSession?.title ?? "notes").replace(/[^\w-]+/g, "_")}.md`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
+
+  useEffect(() => { if (renamingId) renameRef.current?.focus(); }, [renamingId]);
+  useEffect(() => { if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight; }, [messages, isQuerying]);
+  useEffect(() => { if (autoScroll) logsEndRef.current?.scrollIntoView({ block: "nearest" }); }, [logs, autoScroll]);
+
+  if (!mounted) return <div className="h-full bg-desk" />;
+
+  const title = activeId === "new" ? "New session" : activeSession?.title ?? null;
+  const askable = phase === "ready" && !isQuerying;
 
   return (
-    <div className={cn("flex h-screen bg-background overflow-hidden relative", grainEnabled && "noir-grain")}>
-      
-      <Sidebar
-        sessions={sessions} activeSessionId={activeSessionId} sidebarCollapsed={sidebarCollapsed}
-        setSidebarCollapsed={setSidebarCollapsed} loadSession={loadSession} createSession={createNewSession}
-        deleteSession={deleteSession} startRename={startRename} renamingId={renamingId}
-        renameValue={renameValue} setRenameValue={setRenameValue} commitRename={commitRename}
-        renameInputRef={renameInputRef}
-      />
-
-      <main className="flex-1 flex flex-col min-w-0 bg-background relative">
-        <IngestBar
-          sessionState={sessionState} activeSession={activeSession} videoPath={videoPath}
-          setVideoPath={setVideoPath} handleIngest={handleIngest} isIngesting={isIngesting}
-          serverOnline={serverOnline} exportInsightReport={exportInsightReport} liveStatus={liveStatus}
-          onToggleSidebar={() => setSidebarCollapsed(!sidebarCollapsed)}
-          onSettingsClick={() => setSettingsOpen(true)}
-          onToggleTelemetry={() => {}}
-          onInterrupt={handleInterrupt}
+    <MotionConfig reducedMotion="user">
+      <div className="flex h-full bg-desk text-ink">
+        <Sidebar
+          sessions={sessions} activeSessionId={activeId} collapsed={collapsed} setCollapsed={setCollapsed}
+          mobileOpen={mobileOpen} closeMobile={() => setMobileOpen(false)}
+          loadSession={loadSession} createSession={createNewSession}
+          deleteSession={id => setDeleteTarget(sessions.find(s => s.id === id) ?? null)}
+          startRename={s => { setRenamingId(s.id); setRenameValue(s.title); }}
+          renamingId={renamingId} renameValue={renameValue} setRenameValue={setRenameValue}
+          commitRename={commitRename} renameInputRef={renameRef}
         />
 
-        <div className="flex-1 flex overflow-hidden p-4 gap-4">
-          <AnimatePresence mode="wait">
-            {sessionState === "no_session" && (
-              <motion.div key="landing" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
-                className="flex-1 flex items-center justify-center">
-                <div className="max-w-md w-full panel p-10 text-center">
-                   <div className="w-24 h-24 bg-black rounded flex items-center justify-center mx-auto mb-6 shadow-2xl border border-[#1a1a1a]">
-                      <img src="/logo_noir.png" className="w-20 h-20" alt="IRIS" />
-                   </div>
-                   <h1 className="text-2xl font-bold mb-3 tracking-tighter uppercase">Hello, I'm IRIS</h1>
-                   <p className="text-muted-foreground text-sm mb-8 leading-relaxed font-medium">
-                      Your friendly neighborhood assistant. Just give me a video, and I'll help you explore its story.
-                   </p>
-                   
-                   <div className="space-y-4">
-                      <div className="relative group">
-                         <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground group-focus-within:text-white transition-colors" />
-                         <input
-                           className="w-full bg-black border border-[#1a1a1a] rounded px-11 py-3 text-sm focus:outline-none focus:border-white transition-all font-medium"
-                           placeholder="Enter video path (e.g. C:\Videos\clip.mp4)"
-                           value={videoPath} onChange={e => setVideoPath(e.target.value)}
-                         />
-                      </div>
-                      <button onClick={handleIngest} disabled={!videoPath || isIngesting}
-                        className="btn-primary w-full h-12 flex items-center justify-center gap-2 disabled:opacity-30">
-                        {isIngesting ? <div className="w-4 h-4 border-2 border-black/20 border-t-black rounded-full animate-spin" /> : <Play className="w-4 h-4" />}
-                        Explore Video
-                      </button>
-                   </div>
-                </div>
-              </motion.div>
-            )}
+        <main className="flex min-w-0 flex-1 flex-col">
+          <TopBar
+            title={title} phase={phase} serverOnline={serverOnline} canExport={messages.length > 0}
+            onExport={exportNotes} onOpenMenu={() => setMobileOpen(true)} onOpenSettings={() => setSettingsOpen(true)}
+          />
 
-            {sessionState === "awaiting_video" && (
-              <motion.div key="new-session" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
-                className="flex-1 flex items-center justify-center">
-                <div className="w-full max-w-lg panel p-10 bg-[#080808] border border-[#1a1a1a]">
-                  <div className="flex items-center gap-3 px-1 mb-10">
-                    <div className="w-10 h-10 rounded overflow-hidden bg-black flex items-center justify-center border border-[#1a1a1a]">
-                       <img src="/logo_noir_rembg.png" className="w-8 h-8 invert brightness-200" alt="IRIS" />
-                    </div>
-                    <div>
-                      <h2 className="text-xl font-bold text-white uppercase tracking-tight">New Session</h2>
-                      <p className="text-xs text-muted-foreground font-medium">Share a video with me to get started.</p>
-                    </div>
-                  </div>
-                  <div className="space-y-6">
-                    <div className="space-y-2">
-                      <label className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground opacity-50">Session Title</label>
-                      <input className="w-full bg-black border border-[#1a1a1a] focus:border-white rounded px-4 py-2.5 text-[13px] text-white focus:outline-none transition-all font-medium"
-                        placeholder="e.g., Weekend Walk" value={sessionTitle} onChange={e => setSessionTitle(e.target.value)} />
-                    </div>
-                    <div className="space-y-2">
-                      <label className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground opacity-50">Video Path</label>
-                      <input autoFocus className="w-full bg-black border border-[#1a1a1a] focus:border-white rounded px-4 py-2.5 text-[13px] font-mono text-white focus:outline-none transition-all"
-                        placeholder="C:\Users\You\Videos\clip.mp4" value={videoPath} onChange={e => setVideoPath(e.target.value)} onKeyDown={e => e.key === "Enter" && handleIngest()} />
-                    </div>
-                    <button onClick={handleIngest} disabled={!videoPath.trim()}
-                      className={cn("w-full py-3 rounded font-bold text-[11px] uppercase tracking-widest transition-all",
-                        videoPath.trim() ? "bg-white text-black" : "bg-[#111] text-muted-foreground cursor-not-allowed border border-[#222]")}>
-                      Explore Video
-                    </button>
-                  </div>
-                </div>
-              </motion.div>
-            )}
+          {phase === "start" && (
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              <StartPanel
+                title={formTitle} setTitle={setFormTitle} videoPath={formVideo} setVideoPath={setFormVideo}
+                recentPaths={recentPaths} serverOnline={serverOnline} busy={startBusy} error={startError} onSubmit={handleIngest}
+              />
+            </div>
+          )}
 
-            {sessionState === "ingesting" && (
-              <motion.div key="ingesting" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-                className="flex-1 flex items-center justify-center">
-                <div className="w-full max-w-md panel p-12 text-center bg-[#080808]">
-                  <div className="mb-10">
-                    <Activity className="w-12 h-12 text-white mx-auto animate-pulse" />
-                  </div>
-                  <h2 className="text-lg font-bold text-white mb-2 uppercase tracking-widest">Exploring Memory</h2>
-                  <p className="text-xs text-muted-foreground mb-8 font-medium">Looking through the video for you...</p>
-                  
-                  <div className="bg-[#111] border border-[#1a1a1a] rounded p-4 mb-10 text-left">
-                    <p className="text-[9px] font-bold text-muted-foreground uppercase tracking-widest mb-1 opacity-50">Current Step</p>
-                    <p className="text-xs font-mono font-bold text-white truncate">{liveStatus || "Starting up..."}</p>
-                  </div>
+          {(phase === "ingesting" || phase === "stopped") && (
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              <ProgressPanel
+                mode={phase === "ingesting" ? "running" : "stopped"} status={liveStatus} job={job} hardware={hardware}
+                cancelling={cancelling} onStop={handleStop} onResume={handleResume} onChooseAnother={chooseAnother}
+              />
+            </div>
+          )}
 
-                  <div className="space-y-4">
-                    {[{ label: "CPU", value: hardwareStats.cpu }, { label: "GPU", value: hardwareStats.gpu }, { label: "MEM", value: hardwareStats.vram }].map(({ label, value }) => (
-                      <div key={label} className="flex items-center gap-4">
-                        <span className="text-[9px] font-bold text-muted-foreground w-8">{label}</span>
-                        <div className="flex-1 h-1 bg-[#1a1a1a] rounded-full overflow-hidden">
-                          <motion.div animate={{ width: `${value}%` }} className="h-full bg-white opacity-40" />
-                        </div>
-                        <span className="text-[9px] font-mono font-bold text-white/20 w-10">{value}%</span>
-                      </div>
-                    ))}
-                  </div>
-
-                  <button onClick={handleInterrupt} className="mt-8 px-6 py-2 rounded border border-white/20 hover:border-white text-[10px] font-bold text-white uppercase tracking-widest transition-all">
-                     Stop Analysis
+          {phase === "ready" && (
+            <>
+              <div className="flex shrink-0 gap-1 border-b border-line px-4 py-2 lg:hidden" role="tablist" aria-label="View">
+                {(["footage", "chat"] as const).map(t => (
+                  <button key={t} type="button" role="tab" aria-selected={tab === t} onClick={() => setTab(t)}
+                    className={cn("btn h-8 flex-1", tab === t ? "bg-ink text-desk" : "text-mute")}>
+                    {t === "footage" ? "Footage" : "Conversation"}
                   </button>
+                ))}
+              </div>
+              <div className="grid min-h-0 flex-1 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
+                <div className={cn("min-h-0", tab === "footage" ? "block" : "hidden", "lg:block")}>
+                  <Footage
+                    videoPath={videoPath} videoRef={videoRef} playing={playing} setPlaying={setPlaying}
+                    currentTime={currentTime} setCurrentTime={setCurrentTime} duration={duration} setDuration={setDuration}
+                    events={events} evidenceTimes={evidenceTimes} onSeek={seek} hardware={hardware} logs={logs} logsEndRef={logsEndRef}
+                  />
                 </div>
-              </motion.div>
-            )}
-
-            {sessionState === "ready" && (
-              <motion.div key="workspace" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-                className="flex-1 flex gap-4 overflow-hidden">
-                
-                <div className="w-[60%] flex flex-col gap-4 overflow-hidden">
-                   <div className="flex-1 panel overflow-hidden bg-black border border-[#1a1a1a]">
-                      <TelemetryPanel {...telemetryProps} layout="workstation" />
-                   </div>
-                </div>
-
-                <div className="w-[40%] flex flex-col gap-4 overflow-hidden">
-                   <div className="flex-1 panel overflow-hidden flex flex-col bg-[#080808] border border-[#1a1a1a] relative">
-                      <div className="px-6 py-4 border-b border-[#1a1a1a] flex items-center justify-between bg-[#080808]">
-                         <div className="flex items-center gap-2">
-                            <img src="/logo_noir_rembg.png" className="w-3.5 h-3.5 invert brightness-200 opacity-60" alt="IRIS" />
-                            <span className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground">Assistant Hub</span>
-                         </div>
-                         <button onClick={exportInsightReport} className="text-[10px] font-bold text-muted-foreground hover:text-white transition-colors uppercase tracking-widest opacity-60">Save Notes</button>
-                      </div>
-                      
-                      <ChatCanvas
-                        messages={messages} isQuerying={isQuerying} scrollRef={scrollRef}
-                        jumpToContext={jumpToContext} copyMessage={copyMessage}
-                        liveStatus={liveStatus}
+                <div className={cn("min-h-0 flex-col border-line bg-sheet lg:border-l", tab === "chat" ? "flex" : "hidden", "lg:flex")}>
+                  <ChatCanvas
+                    messages={messages} isQuerying={isQuerying} liveStatus={liveStatus} scrollRef={scrollRef}
+                    onSeek={seek} onShowEvidence={setEvidenceTimes}
+                    copyMessage={t => { void navigator.clipboard.writeText(t); toast("Copied."); }}
+                    onSuggest={t => void handleQuery(t)}
+                  />
+                  <form className="shrink-0 border-t border-line p-3 lg:p-4" onSubmit={e => { e.preventDefault(); void handleQuery(); }}>
+                    <div className="mx-auto flex max-w-2xl items-center gap-2">
+                      <label htmlFor="question" className="sr-only">Your question</label>
+                      <input
+                        id="question" ref={queryRef} className="field flex-1"
+                        placeholder={isQuerying ? "Working on your last question…" : "Ask about this video"}
+                        value={query} onChange={e => setQuery(e.target.value)} disabled={isQuerying} autoComplete="off"
                       />
-                      
-                      <div className="p-6 border-t border-[#1a1a1a] bg-black">
-                        <form onSubmit={handleQuery} className="flex items-center gap-2 bg-[#0c0c0e] border border-[#1a1a1a] rounded px-3 py-1.5 focus-within:border-white transition-all">
-                          {isQuerying ? (
-                             <div className="flex-1 flex items-center gap-3 py-2">
-                               <Activity className="w-3 h-3 text-white animate-spin opacity-50" />
-                               <span className="text-[11px] font-bold text-white/40 uppercase tracking-widest">IRIS is Thinking...</span>
-                               <button type="button" onClick={handleInterrupt} className="ml-auto text-[9px] font-black text-white/20 hover:text-white transition-colors uppercase tracking-widest border border-white/10 hover:border-white px-2 py-0.5 rounded">Stop</button>
-                             </div>
-                          ) : (
-                            <input ref={queryInputRef} className="flex-1 bg-transparent py-2 text-[13px] text-white placeholder:text-zinc-700 focus:outline-none min-w-0 font-medium"
-                              placeholder="Ask me anything about the video..." value={query} onChange={e => setQuery(e.target.value)} disabled={isQuerying} />
-                          )}
-                          <button type="submit" disabled={isQuerying || !query.trim()}
-                            className={cn("p-2 rounded transition-all",
-                              query.trim() && !isQuerying ? "text-white" : "text-muted-foreground/10 cursor-not-allowed")}>
-                            <Send className="w-4 h-4" />
-                          </button>
-                        </form>
-                        <p className="text-[9px] text-center mt-4 text-muted-foreground uppercase tracking-[0.2em] opacity-30 font-bold">
-                           Your Friendly Neighborhood Assistant
-                        </p>
-                      </div>
-                   </div>
+                      <button type="submit" className="btn btn-primary h-10 w-10 px-0" disabled={!askable || !query.trim()} aria-label="Send question">
+                        <Send className="size-4" aria-hidden />
+                      </button>
+                    </div>
+                  </form>
                 </div>
+              </div>
+            </>
+          )}
+        </main>
+
+        <div className="pointer-events-none fixed bottom-4 right-4 z-50 flex flex-col gap-2" role="status" aria-live="polite">
+          <AnimatePresence>
+            {toasts.map(t => (
+              <motion.div key={t.id} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
+                className="rounded-md bg-ink px-4 py-2.5 text-sm text-desk shadow-lg">
+                {t.text}
               </motion.div>
-            )}
+            ))}
           </AnimatePresence>
         </div>
-      </main>
 
-      <div className="fixed bottom-6 right-6 z-[100] flex flex-col gap-3">
-        <AnimatePresence>
-          {notifications.map(n => (
-            <motion.div key={n.id} initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 20 }}
-              className="bg-[#111] border border-[#222] px-4 py-2.5 rounded text-xs font-bold text-white shadow-2xl flex items-center gap-3">
-              <div className="w-1 h-1 rounded-full bg-white animate-pulse" />
-              {n.msg}
-            </motion.div>
-          ))}
-        </AnimatePresence>
-      </div>
+        <Dialog open={deleteTarget !== null} title="Delete this session?" onClose={() => setDeleteTarget(null)}>
+          <p className="mt-2 text-mute">
+            “{deleteTarget?.title}” and the analysis of its video (searchable index, knowledge graph and timeline) will be removed. The video file stays where it is. This can't be undone.
+          </p>
+          <div className="mt-6 flex justify-end gap-3">
+            <button type="button" className="btn btn-quiet" onClick={() => setDeleteTarget(null)}>Keep session</button>
+            <button type="button" className="btn btn-danger" onClick={confirmDelete}>Delete session</button>
+          </div>
+        </Dialog>
 
-      <AnimatePresence>
-        {deleteModalOpen && (
-          <div className="fixed inset-0 z-[100] flex items-center justify-center p-6 bg-black/90 backdrop-blur-sm">
-            <motion.div initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.95 }}
-              className="relative w-full max-w-sm panel bg-[#080808] border border-[#1a1a1a] p-8 text-center">
-              <div className="w-12 h-12 bg-red-500/10 rounded-full flex items-center justify-center mx-auto mb-4 border border-red-500/20">
-                 <AlertTriangle className="w-6 h-6 text-red-500" />
-              </div>
-              <h2 className="text-xl font-bold text-white mb-2 uppercase tracking-tighter">Erase Memory?</h2>
-              <p className="text-xs text-muted-foreground leading-relaxed mb-8 font-medium">This will remove all insights for <span className="text-white">"{sessionToDelete?.title}"</span>. This action cannot be undone.</p>
-              <div className="flex flex-col gap-3">
-                <button 
-                  onClick={confirmDelete} 
-                  disabled={deleteConfirmTimer > 0}
-                  className={cn(
-                    "w-full py-3 rounded text-xs font-bold uppercase tracking-widest transition-all",
-                    deleteConfirmTimer > 0 
-                      ? "bg-zinc-900 text-zinc-700 border border-zinc-800 cursor-not-allowed" 
-                      : "bg-red-600 text-white hover:bg-red-700 shadow-[0_0_15px_rgba(220,38,38,0.3)]"
-                  )}
-                >
-                  {deleteConfirmTimer > 0 ? `Hold for ${deleteConfirmTimer}s...` : "Yes, Erase Memory"}
+        <Dialog open={settingsOpen} title="Settings" onClose={() => setSettingsOpen(false)}>
+          <fieldset className="mt-4">
+            <legend className="mb-2 text-sm font-semibold">Theme</legend>
+            <div className="flex gap-2">
+              {(["system", "light", "dark"] as const).map(t => (
+                <button key={t} type="button" aria-pressed={theme === t} onClick={() => setTheme(t)}
+                  className={cn("btn flex-1 capitalize", theme === t ? "bg-ink text-desk" : "btn-quiet")}>
+                  {t}
                 </button>
-                <button onClick={() => setDeleteModalOpen(false)} className="w-full btn-secondary">Wait, Go Back</button>
-              </div>
-            </motion.div>
+              ))}
+            </div>
+          </fieldset>
+          <label className="mt-5 flex cursor-pointer items-center justify-between gap-4 text-sm">
+            <span>
+              <span className="block font-semibold">Follow the activity log</span>
+              <span className="text-mute">Keep the newest entry in view.</span>
+            </span>
+            <input type="checkbox" className="size-5 accent-[var(--hl)]" checked={autoScroll} onChange={e => setAutoScroll(e.target.checked)} />
+          </label>
+          <div className="mt-6 flex justify-end">
+            <button type="button" className="btn btn-primary" onClick={() => setSettingsOpen(false)}>Done</button>
           </div>
-        )}
-      </AnimatePresence>
-
-      <AnimatePresence>
-        {settingsOpen && (
-          <div className="fixed inset-0 z-[100] flex items-center justify-center p-6 bg-black/90 backdrop-blur-sm">
-            <motion.div initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.95 }}
-              className="relative w-full max-w-sm panel bg-[#080808] border border-[#1a1a1a] p-8">
-              <h2 className="text-xl font-bold text-white mb-2 uppercase tracking-tighter">Settings</h2>
-              <p className="text-xs text-muted-foreground leading-relaxed mb-8 font-medium">Assistant preferences and local server configuration.</p>
-              
-              <div className="space-y-4 mb-8">
-                 <div className="flex items-center justify-between p-3 rounded bg-black border border-[#1a1a1a]">
-                    <span className="text-xs font-bold text-white uppercase tracking-widest">Noir Grain</span>
-                    <button onClick={() => setGrainEnabled(!grainEnabled)}
-                      className={cn("w-10 h-5 rounded-full flex items-center transition-all px-1", grainEnabled ? "bg-white" : "bg-[#111] border border-[#222]")}>
-                       <motion.div animate={{ x: grainEnabled ? 20 : 0 }} className={cn("w-3 h-3 rounded-full", grainEnabled ? "bg-black" : "bg-muted-foreground")} />
-                    </button>
-                 </div>
-                 <div className="flex items-center justify-between p-3 rounded bg-black border border-[#1a1a1a]">
-                    <span className="text-xs font-bold text-white uppercase tracking-widest">Auto-Scroll</span>
-                    <button onClick={() => setAutoScrollEnabled(!autoScrollEnabled)}
-                      className={cn("w-10 h-5 rounded-full flex items-center transition-all px-1", autoScrollEnabled ? "bg-white" : "bg-[#111] border border-[#222]")}>
-                       <motion.div animate={{ x: autoScrollEnabled ? 20 : 0 }} className={cn("w-3 h-3 rounded-full", autoScrollEnabled ? "bg-black" : "bg-muted-foreground")} />
-                    </button>
-                 </div>
-              </div>
-
-              <button onClick={() => setSettingsOpen(false)} className="w-full btn-primary">Done</button>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
-    </div>
+        </Dialog>
+      </div>
+    </MotionConfig>
   );
 }
