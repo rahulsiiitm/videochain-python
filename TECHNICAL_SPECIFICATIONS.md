@@ -1,32 +1,27 @@
-# VidChain: Technical Specifications (v1.0.0-Stable)
+# VidChain: Technical Specifications (v1.1.1)
 
-## 1. Engine Core (IRIS 2.0)
-- **Architecture**: Evolved Asynchronous sensory matrix with Neural Isolation.
-- **Intelligence Agent**: IRIS (Intelligent Retrieval & Insight System).
-- **VLM Pipeline**: Moondream (Optimized Edge) or LLaVA 1.6 via Ollama.
-- **RAG Subsystem**: ChromaDB (Vector) + NetworkX Temporal Knowledge Graph.
-- **Isolation Protocol**: Per-video isolated context files (.pkl) for high-integrity reasoning.
-- **The Neural Lens**: Automated forensic snapshot extraction via OpenCV with Base64 encoding for visual proof.
-- **Optimization**: Adaptive Gaussian differential keyframing with 7s neural warmup and 900s "Infinite Patience" neural timeouts.
+## 1. Engine Core
+- **Pipeline**: Nodes run one after another on each sampled frame. The default pipeline samples every 15th frame.
+- **Keyframing**: A sampled frame is kept when at least 5% of its pixels differ from the last kept frame, after Gaussian blur. The threshold is fixed, not adaptive.
+- **VLM**: Moondream through Ollama by default. Any Ollama vision model can be selected with `--vlm`.
+- **Speech, text and objects**: Whisper `base`, EasyOCR and YOLOv8n with tracking.
+- **Retrieval**: ChromaDB vector search with a cross-encoder reranker. Facts from a NetworkX temporal knowledge graph are added to the LLM prompt.
+- **Intent routing**: An LLM classifies each query as video summary, video search, global search or conversation. If the call fails, video search is used.
+- **Storage**: One knowledge base and one graph per video, both JSON, plus a graph shared by all videos. Legacy `.pkl` graphs load only with `allow_unsafe_legacy_graph=True`.
+- **Snapshots**: When the source video is available, search answers include up to three frames, taken from the earliest retrieved moments.
+- **Summary timeouts**: 300 seconds for each map call and the final polish, 900 seconds for each reduce call.
 
-## 2. VidChain Intelligence Portal
-- **Framework**: Next.js 14 (App Router) + Turbopack.
-- **Styling**: Vanilla CSS + Framer Motion (Premium Glassmorphic Aesthetic).
-- **Media Engine**: VidChain Media Gateway (FastAPI FileResponse). Supports absolute local paths for universal Windows playback.
-- **Session Logic**: Deferred creation with robust state restoration and persistent chat history.
+## 2. Web Dashboard
+- **Framework**: Next.js 16 (App Router), exported as static files and served by FastAPI.
+- **Styling**: Tailwind CSS 4 and Framer Motion.
+- **Media**: Videos are served with FastAPI `FileResponse`, only for paths registered to a saved session.
+- **Sessions**: Chat history and job state are saved as JSON. Interrupted or failed ingestion can be restarted from the saved source path.
+- **Telemetry**: CPU, GPU and VRAM load, sampled with psutil and [NVML](https://developer.nvidia.com/management-library-nvml).
 
-## 3. Hardware Requirements
-- **Minimum**: 16GB RAM, 4GB VRAM (NVIDIA RTX 3050+).
-- **Optimized**: 32GB RAM, 12GB VRAM (NVIDIA RTX 4070+).
-- **Neural HUD**: Real-time chapter-level progress tracking and Hardware Telemetry (v1.0.0).
+## 3. Hardware
+- **Development machine**: Windows 11, 16 GB RAM, NVIDIA RTX 3050 Laptop GPU with 4 GB VRAM.
+- PyTorch models use CUDA when it is available and the CPU otherwise.
+- Minimum and recommended hardware have not been measured.
 
 ## 4. Release History
-### Current Phase: v1.0.0-Stable (The Final Release)
-- **Forensic Snapshots**: Automatic visual evidence extraction for search queries.
-- **Neural HUD**: Chapter-by-chapter real-time progress transparency.
-- **Stability Lockdown**: Implemented 900s timeouts for large-scale video summarization.
-- **Agentic Router v2**: Purely neural intent classification with zero legacy chitchat triggers.
-- **UI Lockdown**: Eliminated horizontal scrolling and stabilized "Spider-Noir" interface.
-
----
-**VidChain v1.0.0-Stable | High-Fidelity Video Intelligence Framework**
+See [CHANGELOG.md](CHANGELOG.md).
